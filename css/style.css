@@ -1,0 +1,319 @@
+:root {
+  --red: #c62839;
+  --red-hi: #e0364a;
+  --ink: #f4f4f2;
+  --mute: #a9acb2;
+  --panel: rgba(18, 19, 22, 0.78);
+  --line: rgba(255, 255, 255, 0.12);
+  --radius: 14px;
+  --font: 'Montserrat', 'Segoe UI', system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #111214; color: var(--ink); font-family: var(--font); }
+body { -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+svg { display: block; }
+
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+
+/* ---------- Верхняя панель ---------- */
+.topbar {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: max(14px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) 14px max(18px, env(safe-area-inset-left));
+  background: linear-gradient(180deg, rgba(10, 11, 13, 0.55), rgba(10, 11, 13, 0));
+  pointer-events: none;
+}
+.topbar > * { pointer-events: auto; }
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand .logo-slot svg { width: 34px; height: auto; }
+.brand-name { font-weight: 600; font-size: 17px; letter-spacing: 0.01em; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5); }
+.brand-name b { font-weight: 700; }
+.actions { display: flex; align-items: center; gap: 8px; }
+
+.pill {
+  height: 38px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;
+  transition: background 0.2s, border-color 0.2s;
+}
+.pill:hover { background: rgba(40, 42, 47, 0.85); border-color: rgba(255, 255, 255, 0.25); }
+.pill svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pill.icon { width: 38px; padding: 0; justify-content: center; }
+.pill.accent, .btn.accent { background: var(--red); border-color: var(--red); color: #fff; }
+.pill.accent:hover, .btn.accent:hover { background: var(--red-hi); }
+
+.lang { display: flex; height: 38px; padding: 3px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.lang button { border: 0; background: none; padding: 0 11px; border-radius: 999px; font-size: 12px; font-weight: 700; color: var(--mute); }
+.lang button.on { background: #fff; color: #111; }
+
+/* ---------- Кнопки ---------- */
+.btn {
+  height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--line);
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  font-size: 14px; font-weight: 600; text-decoration: none; color: var(--ink);
+  transition: background 0.2s, transform 0.15s;
+}
+.btn.ghost { background: rgba(255, 255, 255, 0.06); }
+.btn.ghost:hover { background: rgba(255, 255, 255, 0.12); }
+.btn:active { transform: scale(0.98); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn.big { height: 54px; padding: 0 26px; font-size: 16px; border-radius: 14px; }
+.btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- Заставка ---------- */
+.intro {
+  position: fixed; inset: 0; z-index: 15; display: flex; align-items: flex-end;
+  padding: 0 max(28px, 6vw) max(48px, 9vh);
+  background: linear-gradient(0deg, rgba(8, 9, 11, 0.82) 0%, rgba(8, 9, 11, 0.35) 45%, rgba(8, 9, 11, 0) 70%);
+  opacity: 0; pointer-events: none; transition: opacity 0.6s;
+}
+.intro.show { opacity: 1; pointer-events: auto; }
+.intro-box { max-width: 560px; }
+.intro-logo svg { width: 64px; height: auto; margin-bottom: 18px; }
+.intro h1 { margin: 0; font-size: clamp(38px, 6vw, 64px); font-weight: 800; letter-spacing: -0.01em; line-height: 1.02; }
+.intro h1 span { font-weight: 500; }
+.intro p { margin: 14px 0 26px; font-size: clamp(16px, 2vw, 19px); color: #d9dadd; }
+.intro small { display: block; margin-top: 16px; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--mute); }
+
+/* ---------- Метки над машинами ---------- */
+#labels { position: fixed; inset: 0; pointer-events: none; z-index: 5; overflow: hidden; }
+.hs {
+  position: absolute; left: 0; top: 0; display: none; align-items: center; gap: 8px;
+  padding: 6px 12px 6px 8px; border-radius: 999px; border: 0;
+  background: rgba(255, 255, 255, 0.94); color: #141518; font-size: 12.5px; font-weight: 700;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35); pointer-events: auto; white-space: nowrap; will-change: transform;
+}
+.hs.on { display: inline-flex; }
+.hs .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 4px rgba(198, 40, 57, 0.25); }
+.hs .hs-hint { display: none; font-weight: 600; color: #fff; background: var(--red); padding: 3px 8px; border-radius: 999px; font-size: 11px; }
+.hs.target { background: #fff; }
+.hs.target .hs-hint { display: inline-block; }
+.hs.target .dot { animation: pulse 1.4s infinite; }
+.hs-teaser .dot { background: #8b8f96; box-shadow: 0 0 0 4px rgba(139, 143, 150, 0.25); }
+.hs-desk .dot { background: #fff; box-shadow: 0 0 0 4px rgba(198, 40, 57, 0.5); outline: 2px solid var(--red); }
+@keyframes pulse { 50% { box-shadow: 0 0 0 8px rgba(198, 40, 57, 0.05); } }
+
+/* ---------- Подсказка ---------- */
+.hint {
+  position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10;
+  padding: 9px 16px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line);
+  font-size: 12px; font-weight: 500; color: #d6d7da; white-space: nowrap; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  opacity: 0; transition: opacity 0.5s; pointer-events: none;
+}
+body.inside .hint { opacity: 1; }
+body.inside:has(.card.show) .hint { opacity: 0; }
+
+/* ---------- Карточка машины ---------- */
+.card {
+  position: fixed; left: max(18px, env(safe-area-inset-left)); bottom: max(18px, env(safe-area-inset-bottom)); z-index: 12;
+  width: min(420px, calc(100vw - 36px)); padding: 20px; border-radius: 18px;
+  background: rgba(16, 17, 20, 0.86); border: 1px solid var(--line); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+  transform: translateY(24px); opacity: 0; pointer-events: none; transition: transform 0.35s, opacity 0.35s;
+}
+.card.show { transform: none; opacity: 1; pointer-events: auto; }
+.card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.card-brand { font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--mute); }
+.card-title { margin: 4px 0 0; font-size: 26px; font-weight: 800; letter-spacing: -0.01em; }
+.card-num { font-size: 12px; font-weight: 700; color: var(--mute); padding: 4px 9px; border: 1px solid var(--line); border-radius: 999px; }
+.card-specs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 14px; margin: 16px 0; padding: 14px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.card-specs dt { font-size: 11px; color: var(--mute); margin-bottom: 3px; }
+.card-specs dd { margin: 0; font-size: 13px; font-weight: 700; }
+.card-colors { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.swatches { display: flex; gap: 8px; }
+.sw { width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); padding: 0; box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.25); transition: transform 0.15s; }
+.sw:hover { transform: scale(1.1); }
+.sw.on { border-color: #fff; box-shadow: 0 0 0 3px var(--red), inset 0 0 0 2px rgba(0, 0, 0, 0.25); }
+.color-name { font-size: 12px; color: var(--mute); }
+.card-extras { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.card-extras:not(:has(.chip:not([hidden]))) { display: none; }
+.chip {
+  display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); color: #e6e7ea;
+  font: inherit; font-size: 12.5px; font-weight: 600; text-decoration: none; cursor: pointer; transition: background 0.15s, border-color 0.15s;
+}
+.chip[hidden] { display: none; }
+.chip:hover { background: rgba(255, 255, 255, 0.12); }
+.chip svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.chip.on { background: var(--red); border-color: var(--red); color: #fff; }
+.chip.on svg { animation: eq 0.9s ease-in-out infinite alternate; transform-origin: center; }
+@keyframes eq { from { transform: scaleY(0.7); } to { transform: scaleY(1.08); } }
+.card-price { margin: 14px 0; font-size: 14px; font-weight: 600; color: #fff; }
+.card-actions { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; }
+.card-actions .btn { padding: 0 14px; font-size: 13px; }
+
+/* ---------- Список машин ---------- */
+.drawer {
+  position: fixed; top: 72px; right: max(18px, env(safe-area-inset-right)); z-index: 18; width: min(340px, calc(100vw - 36px));
+  max-height: calc(100vh - 100px); overflow: auto; padding: 8px; border-radius: 16px;
+  background: rgba(16, 17, 20, 0.9); border: 1px solid var(--line); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  transform: translateY(-10px); opacity: 0; pointer-events: none; transition: transform 0.25s, opacity 0.25s;
+}
+.drawer.show { transform: none; opacity: 1; pointer-events: auto; }
+.drawer-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px 10px; font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--mute); }
+.drawer-close { border: 0; background: none; font-size: 22px; line-height: 1; color: var(--mute); }
+.drawer ul { list-style: none; margin: 0; padding: 0; }
+.drawer li button { width: 100%; display: grid; grid-template-columns: 30px 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center; text-align: left; padding: 10px; border: 0; border-radius: 10px; background: none; }
+.drawer li button:hover { background: rgba(255, 255, 255, 0.07); }
+.drawer .n { grid-row: span 2; width: 28px; height: 28px; border-radius: 8px; background: rgba(255, 255, 255, 0.08); display: grid; place-items: center; font-size: 13px; font-weight: 700; }
+.drawer .nm { font-size: 14px; }
+.drawer .nm b { font-weight: 700; }
+.drawer .bd { font-size: 11.5px; color: var(--mute); }
+
+/* ---------- Модальное окно ---------- */
+.modal { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 20px; background: rgba(6, 7, 9, 0.6); opacity: 0; pointer-events: none; transition: opacity 0.25s; }
+.modal.show { opacity: 1; pointer-events: auto; }
+.modal-box { position: relative; width: min(440px, 100%); padding: 28px; border-radius: 20px; background: #16171a; border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5); }
+.modal-close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.07); font-size: 20px; line-height: 1; }
+.modal-logo svg { width: 44px; height: auto; margin-bottom: 14px; }
+.modal h3 { margin: 0 0 8px; font-size: 22px; font-weight: 800; }
+.modal p { margin: 0 0 14px; font-size: 14px; line-height: 1.55; color: #cfd0d4; }
+.modal .modal-car { font-weight: 700; color: #fff; }
+.modal .muted { font-size: 12px; color: var(--mute); margin: 12px 0 0; }
+.contact-btns { display: grid; gap: 8px; margin-top: 6px; }
+
+/* ---------- Джойстик, тост, загрузка ---------- */
+.joystick { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(26px, env(safe-area-inset-bottom)); z-index: 11; width: 116px; height: 116px; border-radius: 50%; background: rgba(16, 17, 20, 0.45); border: 1px solid rgba(255, 255, 255, 0.2); display: none; place-items: center; touch-action: none; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.joystick .knob { width: 48px; height: 48px; border-radius: 50%; background: rgba(255, 255, 255, 0.85); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); pointer-events: none; }
+body.touch.inside .joystick { display: grid; }
+body.touch.inside:has(.card.show) .joystick { display: none; }
+
+.toast { position: fixed; left: 50%; top: 84px; transform: translate(-50%, -10px); z-index: 25; padding: 11px 18px; border-radius: 12px; background: rgba(16, 17, 20, 0.9); border: 1px solid var(--line); font-size: 14px; font-weight: 600; opacity: 0; transition: opacity 0.25s, transform 0.25s; pointer-events: none; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+.models-status { position: fixed; left: 16px; bottom: 16px; z-index: 12; padding: 8px 14px; border-radius: 999px; background: rgba(16, 17, 20, 0.82); border: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--mute); opacity: 0; transition: opacity 0.4s; pointer-events: none; }
+.models-status.show { opacity: 1; }
+.credits { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.credits h4 { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--mute); }
+.credits ul { margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.6; color: #a9abb1; }
+.credits a { color: #e9e9ec; }
+.credits span { color: #8b8d93; }
+
+.loader { position: fixed; inset: 0; z-index: 40; display: grid; place-content: center; justify-items: center; gap: 18px; background: #111214; font-weight: 600; letter-spacing: 0.08em; color: var(--mute); transition: opacity 0.6s; }
+.loader.done { opacity: 0; pointer-events: none; }
+.spinner { width: 42px; height: 42px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, 0.12); border-top-color: var(--red); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.err { max-width: 80vw; color: #ff9aa5; text-align: center; }
+
+/* ---------- Кнопки справа: схема, показ, вечер, звук ---------- */
+.tools { position: fixed; top: 66px; right: max(18px, env(safe-area-inset-right)); z-index: 16; display: flex; flex-direction: column; gap: 8px; }
+.tool {
+  width: 40px; height: 40px; padding: 0; border-radius: 50%; border: 1px solid var(--line);
+  background: var(--panel); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  display: grid; place-items: center; transition: background 0.2s, border-color 0.2s;
+}
+.tool:hover { background: rgba(40, 42, 47, 0.85); border-color: rgba(255, 255, 255, 0.25); }
+.tool[aria-pressed="true"] { background: #fff; color: #111; border-color: #fff; }
+.tool svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tool .i-sun, .tool .i-off { display: none; }
+body.eve .tool .i-moon { display: none; }
+body.eve .tool .i-sun { display: block; }
+.tool.muted .i-on { display: none; }
+.tool.muted .i-off { display: block; }
+body:not(.inside) .need-inside { display: none; }
+
+/* ---------- Схема зала ---------- */
+.minimap {
+  position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); z-index: 11;
+  width: 248px; padding: 6px; border-radius: 14px; background: rgba(16, 17, 20, 0.88); border: 1px solid var(--line);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); opacity: 0; visibility: hidden; transform: translateY(8px);
+  transition: opacity 0.25s, transform 0.25s, visibility 0.25s;
+}
+.minimap.show { opacity: 1; visibility: visible; transform: none; }
+body:not(.inside) .minimap { display: none; }
+.minimap svg { display: block; width: 100%; height: auto; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.mm-floor { fill: #1b1c20; stroke: rgba(255, 255, 255, 0.3); stroke-width: 0.25; }
+.mm-zone.z-vip { fill: rgba(198, 40, 57, 0.3); }
+.mm-zone.z-classic { fill: rgba(176, 128, 74, 0.28); }
+.mm-zone.z-lounge { fill: rgba(255, 255, 255, 0.08); }
+.mm-zone.z-offices { fill: rgba(255, 255, 255, 0.05); }
+.mm-zone.z-entry { fill: rgba(255, 255, 255, 0.05); }
+.mm-glass { fill: none; stroke: #8fb4cf; stroke-width: 0.5; }
+.mm-door { fill: none; stroke: rgba(143, 180, 207, 0.35); stroke-width: 0.5; stroke-dasharray: 0.7 0.7; }
+.mm-solid { fill: #3a3d43; stroke: rgba(255, 255, 255, 0.18); stroke-width: 0.12; }
+.mm-solid.k-offices { fill: #2c2e33; }
+.mm-solid.k-podium { fill: rgba(255, 255, 255, 0.06); stroke: rgba(255, 255, 255, 0.4); stroke-width: 0.2; }
+.mm-solid.k-column { fill: #55595f; }
+.mm-car rect { fill: #6a6e75; stroke: rgba(0, 0, 0, 0.5); stroke-width: 0.14; }
+.mm-car .nose { fill: rgba(255, 255, 255, 0.55); stroke: none; }
+.mm-car.car rect:first-child { fill: var(--red); }
+.mm-car.car { cursor: pointer; }
+.mm-car.car:hover rect:first-child, .mm-car.car.on rect:first-child { fill: var(--red-hi); stroke: #fff; stroke-width: 0.3; }
+.mm-car.teaser rect:first-child { fill: #3d4046; stroke: rgba(255, 255, 255, 0.4); stroke-dasharray: 0.6 0.4; }
+.mm-num { fill: #fff; font: 700 2.1px var(--font); pointer-events: none; }
+.mm-chip { cursor: pointer; }
+.mm-chip rect { fill: rgba(16, 17, 20, 0.82); stroke: rgba(255, 255, 255, 0.35); stroke-width: 0.15; }
+.mm-chip text { fill: #f1f1ef; font: 700 1.5px var(--font); letter-spacing: 0.04em; pointer-events: none; }
+.mm-chip:hover rect { fill: #fff; }
+.mm-chip:hover text { fill: #111; }
+.mm-me { pointer-events: none; }
+.mm-me circle { fill: #fff; stroke: var(--red); stroke-width: 0.5; }
+.mm-me .cone { fill: rgba(255, 255, 255, 0.28); }
+.mm-ping { fill: none; stroke: #fff; stroke-width: 0.3; animation: ping 0.8s ease-out forwards; pointer-events: none; }
+@keyframes ping { to { r: 3.4; opacity: 0; } }
+
+/* ---------- Режим показа ---------- */
+.tour-cap {
+  position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translate(-50%, 12px); z-index: 14;
+  display: inline-flex; align-items: center; gap: 10px; height: 38px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); font-size: 12.5px; font-weight: 600; color: #e6e7ea;
+  opacity: 0; pointer-events: none; transition: opacity 0.3s, transform 0.3s;
+}
+.tour-cap .rec { width: 9px; height: 9px; border-radius: 50%; background: var(--red); animation: pulse 1.4s infinite; }
+body.touring .tour-cap { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+body.touring #labels, body.touring .hint, body.touring .joystick { display: none !important; }
+body.touring.inside .card { bottom: max(66px, env(safe-area-inset-bottom)); }
+
+/* ---------- AR (Android): панель поверх камеры телефона ---------- */
+.ar-ui {
+  position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; justify-content: space-between; align-items: center;
+  padding: max(18px, env(safe-area-inset-top)) 16px max(22px, env(safe-area-inset-bottom)); touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.ar-ui[hidden] { display: none; }
+.ar-hint { max-width: 340px; padding: 11px 16px; border-radius: 14px; background: rgba(12, 13, 15, 0.78); color: #fff; font-size: 14px; font-weight: 600; text-align: center; line-height: 1.35; }
+.ar-ui.placed .ar-hint { visibility: hidden; }
+.ar-bar { display: flex; gap: 10px; }
+.ar-bar .btn { height: 46px; padding: 0 20px; font-size: 14px; }
+.ar-bar .btn.ghost { background: rgba(12, 13, 15, 0.78); }
+.ar-ui:not(.placed) [data-ar="again"] { display: none; }
+
+/* Затемнение перед мгновенным переходом камеры */
+.fade { position: fixed; inset: 0; z-index: 6; background: #0b0c0e; opacity: 0; pointer-events: none; transition: opacity 0.22s; }
+.fade.on { opacity: 1; }
+
+/* ---------- Мобильная вёрстка ---------- */
+@media (max-width: 720px) {
+  .hide-sm { display: none; }
+  .brand-name { display: none; }
+  .pill { height: 36px; padding: 0 12px; }
+  .pill.icon { width: 36px; }
+  #btn-cars span { display: none; }
+  #btn-cars { width: 36px; padding: 0; justify-content: center; }
+  .lang { height: 36px; }
+  .hint { white-space: normal; text-align: center; width: max-content; max-width: calc(100vw - 170px); left: auto; right: 16px; transform: none; border-radius: 14px; }
+  .card { left: 10px; right: 10px; bottom: 10px; width: auto; padding: 16px; }
+  .card-title { font-size: 22px; }
+  .card-specs { gap: 10px; margin: 12px 0; padding: 12px 0; }
+  .card-actions { grid-template-columns: 1fr 1fr; }
+  .card-actions .btn.accent { grid-column: span 2; }
+  .intro { padding-bottom: max(36px, 6vh); }
+  .tool { width: 36px; height: 36px; }
+  .tools { top: 62px; }
+  /* На телефоне схема открывается по кнопке: крупнее, чтобы попадать пальцем, и под верхней панелью */
+  .minimap { right: auto; left: 10px; bottom: auto; top: 62px; width: min(340px, calc(100vw - 72px)); z-index: 17; }
+  body:has(.card.show) .minimap { visibility: hidden; }
+  .drawer { right: calc(max(18px, env(safe-area-inset-right)) + 50px); width: min(340px, calc(100vw - 86px)); }
+}
+@media (min-width: 721px) {
+  .drawer { right: calc(max(18px, env(safe-area-inset-right)) + 54px); }
+}
+/* Широкий экран: подсказка по центру не должна залезать под схему зала справа — длинную переносим на две строки */
+@media (min-width: 1181px) {
+  .hint { white-space: normal; text-align: center; max-width: calc(100vw - 600px); border-radius: 16px; }
+}
+/* Узкий экран компьютера: подсказка внизу шире схемы, поэтому схему поднимаем над ней */
+@media (min-width: 721px) and (max-width: 1180px) {
+  .minimap { bottom: 64px; }
+}

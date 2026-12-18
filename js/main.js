@@ -1,0 +1,980 @@
+import * as THREE from 'three';
+import { CARS, DECOR, CONTACT, I18N } from './data.js';
+import { buildShowroom, buildInteriorEnv, buildSkyEnv, HALL, ZONES } from './showroom.js';
+import { buildCar, setCarColor, setupTwoTone } from './cars.js';
+import { WalkControls } from './controls.js';
+import { createTravel } from './travel.js';
+import { initMinimap } from './minimap.js';
+import { initTour } from './tour.js';
+import { createDayNight } from './daynight.js';
+import { createSound } from './sound.js';
+import { logoSVG } from './textures.js';
+import { loadManifest, loadGLB, buildModelCar } from './models.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const touch = matchMedia('(pointer: coarse)').matches;
+const mobile = touch || Math.min(innerWidth, innerHeight) < 600;
+document.body.classList.toggle('touch', touch);
+
+let lang = localStorage.getItem('abozor-lang') === 'ru' ? 'ru' : 'uz';
+const t = (k) => I18N[lang][k] ?? k;
+
+// ---------- Рендер ----------
+const canvas = $('#scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 1.75));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.localClippingEnabled = true;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fb8d0);
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 1200);
+const INTRO_POS = new THREE.Vector3(0, 2.0, 19.5);
+const FACADE = new THREE.Vector3(-1, 4.6, 0);
+camera.position.copy(INTRO_POS);
+
+let state = 'intro'; // intro | entering | walk | card
+let current = -1;
+let target = -1;
+const colliders = [];
+const carObjs = [];
+const hotspots = [];
+let showroom, controls, travel, minimap, tour, dayNight, sound;
+let teaserRoot = null;
+
+// ---------- Столкновения ----------
+function insideCollider(x, z, c, r) {
+  if (c.type === 'circle') return Math.hypot(x - c.x, z - c.z) < c.r + r;
+  const dx = x - c.x, dz = z - c.z, co = Math.cos(c.rot), si = Math.sin(c.rot);
+  const lx = dx * co - dz * si, lz = dx * si + dz * co;
+  return Math.abs(lx) < c.hx + r && Math.abs(lz) < c.hz + r;
+}
+
+function collide(p) {
+  const r = 0.35;
+  p.x = clamp(p.x, HALL.minX + r + 0.1, HALL.maxX - r - 0.1);
+  p.z = clamp(p.z, HALL.minZ + r + 0.1, HALL.maxZ - r - 0.25);
+  for (const c of colliders) {
+    if (c.type === 'circle') {
+      const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz), m = c.r + r;
+      if (d < m && d > 1e-4) {
+        p.x = c.x + (dx / d) * m;
+        p.z = c.z + (dz / d) * m;
+      }
+      continue;
+    }
+    const dx = p.x - c.x, dz = p.z - c.z, co = Math.cos(c.rot), si = Math.sin(c.rot);
+    let lx = dx * co - dz * si, lz = dx * si + dz * co;
+    const hx = c.hx + r, hz = c.hz + r;
+    if (Math.abs(lx) < hx && Math.abs(lz) < hz) {
+      if (hx - Math.abs(lx) < hz - Math.abs(lz)) lx = Math.sign(lx || 1) * hx;
+      else lz = Math.sign(lz || 1) * hz;
+      p.x = c.x + lx * co + lz * si;
+      p.z = c.z - lx * si + lz * co;
+    }
+  }
+}
+
+function isFree(x, z, skip) {
+  if (x < HALL.minX + 1 || x > HALL.maxX - 1 || z < HALL.minZ + 1 || z > HALL.maxZ - 1) return false;
+  return !colliders.some((c) => c !== skip && insideCollider(x, z, c, 0.5));
+}
+
+// ---------- Сцена ----------
+async function init() {
+  await Promise.race([
+    Promise.all([document.fonts.load('700 100px Montserrat'), document.fonts.load('600 100px Montserrat')]),
+    new Promise((r) => setTimeout(r, 2500)),
+  ]).catch(() => {});
+
+  const interiorEnv = buildInteriorEnv(renderer);
+  const skyEnv = buildSkyEnv(renderer);
+  scene.environment = interiorEnv;
+
+  const hemi = new THREE.HemisphereLight(0xf2f4f8, 0x3a3936, 0.75);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xfff2de, 1.2);
+  sun.position.set(-30, 40, 45);
+  scene.add(sun);
+
+  showroom = buildShowroom(scene, renderer, { mobile, skyEnv });
+  colliders.push(...showroom.colliders);
+  dayNight = createDayNight({ renderer, scene, hemi, sun, showroom, interiorDay: interiorEnv, skyDay: skyEnv, onSkyEnv: (e) => (skyEnvMap = e) });
+
+  CARS.forEach((spec, i) => {
+    const root = buildCar(spec);
+    root.rotation.y = spec.heading - Math.PI / 2;
+    let collider = null;
+    if (spec.podium) {
+      root.position.set(0, 0.16, 0);
+      showroom.podium.add(root);
+      setupTwoTone(root, 0.16);
+    } else {
+      root.position.set(spec.pos[0], 0, spec.pos[1]);
+      scene.add(root);
+      setupTwoTone(root, 0);
+      collider = { type: 'box', x: spec.pos[0], z: spec.pos[1], hx: spec.L / 2 + 0.05, hz: spec.W / 2 + 0.05, rot: root.rotation.y, h: spec.H };
+      colliders.push(collider);
+    }
+    root.traverse((o) => (o.userData.pick = { type: 'car', index: i }));
+    carObjs.push({ spec, root, collider, colorIndex: 0 });
+    hotspots.push({ type: 'car', index: i, name: `${spec.brand} ${spec.model}`, height: spec.H + (spec.podium ? 0.16 : 0) + 0.45, root });
+  });
+
+  // Машина под чехлом — «скоро в салоне»
+  const teaserSpec = { type: 'sedan', style: 'generic', L: 5.0, W: 1.95, H: 1.5, colors: [{ hex: '#dddddd' }] };
+  const teaser = buildCar(teaserSpec, { covered: true });
+  teaser.position.set(12.4, 0, -3.8);
+  teaser.rotation.y = -0.35 - Math.PI / 2;
+  scene.add(teaser);
+  teaser.traverse((o) => (o.userData.pick = { type: 'teaser' }));
+  colliders.push({ type: 'box', x: 12.4, z: -3.8, hx: 2.55, hz: 1.0, rot: teaser.rotation.y, h: 1.5 });
+  hotspots.push({ type: 'teaser', name: '', height: 1.95, root: teaser });
+  teaserRoot = teaser;
+
+  // Машины-«массовка»: ещё по одной машине тех же моделей, как стоят в зале на фото.
+  // Без метки и карточки, но со столкновением; пока грузится модель — простая машина из кода.
+  for (const d of DECOR) {
+    const base = CARS.find((c) => c.id === d.model);
+    if (!base || (d.heavy && (mobile || lowQuality))) continue;
+    const spec = { ...base, twoTone: 0, colors: [base.colors[d.color ?? 0]] };
+    const car = buildCar(spec);
+    car.position.set(d.pos[0], 0, d.pos[1]);
+    car.rotation.y = d.heading - Math.PI / 2;
+    scene.add(car);
+    colliders.push({ type: 'box', x: d.pos[0], z: d.pos[1], hx: spec.L / 2 + 0.05, hz: spec.W / 2 + 0.05, rot: car.rotation.y, h: spec.H });
+    decorObjs.push({ id: d.model, spec, root: car, model: d.model, sky: false });
+  }
+
+  // Стойка менеджера
+  hotspots.push({ type: 'desk', name: 'Sales Manager', pos: showroom.deskPos.clone().setY(2.2) });
+
+  // Машины на парковке у входа
+  const parked = [
+    [{ type: 'sedan', style: 'generic', L: 4.99, W: 1.93, H: 1.46, colors: [{ hex: '#efefec' }] }, 7.4, 4.9, 'bmw5'],
+    [{ type: 'sedan', style: 'generic', L: 4.92, W: 1.84, H: 1.45, colors: [{ hex: '#121214' }] }, -7.6, 4.7, 'bmw5'],
+    [{ type: 'pickup', style: 'ram', L: 5.92, W: 2.08, H: 1.97, colors: [{ hex: '#141416' }] }, -12.5, 13.6, 'ram'],
+  ];
+  for (const [spec, x, z, model] of parked) {
+    const car = buildCar(spec, { envMap: skyEnv });
+    car.position.set(x, 0, z);
+    car.rotation.y = Math.PI / 2;
+    scene.add(car);
+    parkedObjs.push({ spec, root: car, model, sky: true });
+  }
+  skyEnvMap = skyEnv;
+
+  controls = new WalkControls(camera, canvas, { collide, joystick: $('#joystick') });
+  controls.onTap = onTap;
+  controls.lookAt(FACADE);
+
+  travel = createTravel({ controls, camera, colliders, insideCollider, fade: $('#fade') });
+  minimap = initMinimap({
+    root: $('#minimap'),
+    getLang: () => lang,
+    colliders: showroom.colliders,
+    podium: showroom.podium,
+    camera,
+    controls,
+    cars: [
+      ...carObjs.map((o, i) => ({ root: o.root, L: o.spec.L, W: o.spec.W, num: i + 1, kind: 'car', podium: !!o.spec.podium })),
+      ...decorObjs.map((d) => ({ root: d.root, L: d.spec.L, W: d.spec.W, kind: 'decor' })),
+      { root: teaserRoot, L: 5.0, W: 1.95, kind: 'teaser' },
+    ],
+    onCar: (i) => { closeMapIfSmall(); openCar(i); },
+    onZone: (id) => goZone(id),
+    onPoint: (x, z) => goPoint(x, z),
+  });
+
+  tour = initTour({
+    count: () => CARS.length,
+    openCar: (i, done) => openCar(i, { done }),
+    colorCount: (i) => carObjs[i].spec.colors.length,
+    colorIndex: (i) => carObjs[i].colorIndex,
+    setColor: (i, j) => setColorIndex(i, j),
+    goHome,
+    closeCard,
+    cancelFlight: () => travel.cancel(),
+    canAuto: () =>
+      (state === 'walk' || state === 'card') && controls.enabled && !document.hidden &&
+      !$('#modal').classList.contains('show') && !$('#carlist').classList.contains('show'),
+    closeOverlays: () => { closeModal(); closeDrawer(); },
+    onChange(on) {
+      document.body.classList.toggle('touring', on);
+      $('#tool-tour').setAttribute('aria-pressed', String(on));
+    },
+  });
+  $('#tool-tour').addEventListener('click', () => tour.toggle());
+  $('#tour-cap').addEventListener('click', () => tour.stop());
+  $('#tool-time').addEventListener('click', () => setNight(!dayNight.night));
+  sound = createSound();
+  sound.onEngineEnd = syncEngine;
+  $('#tool-sound').addEventListener('click', () => setSound(!sound.enabled));
+  // Браузер пускает звук только после жеста посетителя: сохранённое «звук включён» применяем на первое нажатие.
+  if (soundStored.get()) {
+    const arm = (e) => {
+      removeEventListener('pointerdown', arm, true);
+      removeEventListener('keydown', arm, true);
+      if (!e.target.closest?.('#tool-sound')) setSound(true, false);
+    };
+    addEventListener('pointerdown', arm, true);
+    addEventListener('keydown', arm, true);
+  }
+  // AR: кнопка появляется, только если устройство его умеет и модуль загрузился.
+  detectAR().then(async (kind) => {
+    if (kind) {
+      try { await arLoad(); arKind = kind; } catch (e) { console.warn('AR недоступен:', e); }
+    }
+    if (state === 'card') renderCard();
+  });
+  $('#ar-ui').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ar]');
+    if (!b || !arSession) return;
+    if (b.dataset.ar === 'again') arSession.again();
+    else arSession.exit();
+  });
+  // ?night — открыть сразу вечером (для скриншотов и показа)
+  if (new URLSearchParams(location.search).has('night')) setNight(true, true);
+
+  buildLabels();
+  buildUI();
+  applyLang();
+  addEventListener('resize', onResize);
+  onResize();
+
+  renderer.compile(scene, camera);
+  renderer.render(scene, camera);
+  $('#loader').classList.add('done');
+  $('#intro').classList.add('show');
+  renderer.setAnimationLoop(loop);
+  loadModels();
+
+  // ?tour — для телевизора: сразу войти и крутить показ, не дожидаясь нажатия.
+  if (new URLSearchParams(location.search).has('tour')) {
+    enter();
+    const wait = setInterval(() => {
+      if (state === 'walk' && !controls.tween) {
+        clearInterval(wait);
+        tour.start();
+      }
+    }, 300);
+  }
+}
+
+// ---------- Настоящие 3D-модели ----------
+// Подгружаются после открытия сайта и заменяют процедурные машины по мере загрузки.
+let skyEnvMap = null;
+const parkedObjs = [];
+const decorObjs = [];
+let modelCredits = [];
+// Ещё и «?lo» в адресе — облегчённые модели и без тяжёлой массовки, как на телефоне.
+const lowQuality = new URLSearchParams(location.search).has('lo');
+
+function swapIn(root, built, extra = {}) {
+  for (const old of [...root.children]) {
+    root.remove(old);
+    old.traverse((n) => n.geometry?.dispose());
+  }
+  root.add(built.group);
+  Object.assign(root.userData, { paints: built.paints, lowers: built.lowers, paint: built.paints[0] || root.userData.paint }, extra);
+}
+
+async function loadModels() {
+  const list = await loadManifest();
+  modelCredits = list;
+  const byId = new Map(list.map((m) => [m.id, m]));
+  const lo = mobile || new URLSearchParams(location.search).has('lo');
+  const file = (m) => (lo && m.lo ? m.lo : m.file);
+  const status = $('#models-status');
+  const todo = carObjs.filter((o) => byId.has(o.spec.id));
+  let done = 0;
+  const progress = () => {
+    status.textContent = `${t('models')} ${done}/${todo.length}`;
+    status.classList.toggle('show', done < todo.length);
+  };
+  if (todo.length) progress();
+  await Promise.all(
+    todo.map(async (o) => {
+      try {
+        const src = await loadGLB(file(byId.get(o.spec.id)));
+        const built = buildModelCar(src, o.spec);
+        swapIn(o.root, built);
+        const i = carObjs.indexOf(o);
+        setCarColor(o.root, o.spec.colors[o.colorIndex]);
+        setupTwoTone(o.root, o.spec.podium ? 0.16 : 0);
+        o.root.traverse((n) => (n.userData.pick = { type: 'car', index: i }));
+        renderer.compile(o.root, camera);
+      } catch (e) {
+        console.warn('3D-модель не загрузилась:', o.spec.id, e);
+      }
+      done++;
+      progress();
+    }),
+  );
+  // Массовка в зале и машины на парковке — копии тех же моделей (геометрия общая, лишнего трафика нет).
+  for (const p of [...decorObjs, ...parkedObjs]) {
+    const car = CARS.find((c) => c.id === p.model);
+    if (!car || !byId.has(p.model)) continue;
+    try {
+      const src = await loadGLB(file(byId.get(p.model)));
+      const spec = { ...car, L: p.spec.L, W: p.spec.W, twoTone: 0, colors: p.spec.colors };
+      swapIn(p.root, buildModelCar(src, spec, p.sky ? { envMap: skyEnvMap } : {}));
+    } catch {}
+  }
+}
+
+// ---------- Метки над машинами ----------
+function buildLabels() {
+  const box = $('#labels');
+  hotspots.forEach((h, i) => {
+    const b = document.createElement('button');
+    b.className = `hs hs-${h.type}`;
+    b.innerHTML = '<span class="dot"></span><span class="hs-name"></span><span class="hs-hint"></span>';
+    b.addEventListener('click', () => activate(h));
+    box.appendChild(b);
+    h.el = b;
+    h.world = new THREE.Vector3();
+  });
+}
+
+function hotspotWorld(h) {
+  if (h.pos) return h.world.copy(h.pos);
+  h.root.getWorldPosition(h.world);
+  h.world.y = h.height;
+  return h.world;
+}
+
+const proj = new THREE.Vector3();
+const fwd = new THREE.Vector3();
+function updateLabels() {
+  const walking = state === 'walk';
+  camera.getWorldDirection(fwd);
+  fwd.y = 0;
+  fwd.normalize();
+  let best = -1, bestScore = Infinity;
+  hotspots.forEach((h, i) => {
+    const p = hotspotWorld(h);
+    const dx = p.x - camera.position.x, dz = p.z - camera.position.z;
+    const dist = Math.hypot(dx, dz);
+    const ang = Math.acos(clamp((dx * fwd.x + dz * fwd.z) / (dist || 1), -1, 1));
+    h.dist = dist;
+    if (walking && dist < 9 && ang < 0.45) {
+      const sc = dist * (0.6 + ang);
+      if (sc < bestScore) { bestScore = sc; best = i; }
+    }
+  });
+  target = best;
+  const w = innerWidth, hgt = innerHeight;
+  hotspots.forEach((h, i) => {
+    const el = h.el;
+    const maxD = h.type === 'car' ? 17 : 11;
+    proj.copy(h.world).project(camera);
+    const vis = walking && h.dist < maxD && proj.z < 1 && Math.abs(proj.x) < 1.1 && Math.abs(proj.y) < 1.1;
+    el.classList.toggle('on', vis);
+    el.classList.toggle('target', vis && i === target);
+    if (!vis) return;
+    const x = (proj.x * 0.5 + 0.5) * w, y = (-proj.y * 0.5 + 0.5) * hgt;
+    el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+    el.style.opacity = String(clamp(1.25 - h.dist / maxD, 0.35, 1));
+  });
+}
+
+function activate(h) {
+  if (state === 'intro' || state === 'entering') return;
+  if (h.type === 'car') openCar(h.index);
+  else if (h.type === 'desk') openContact();
+  else if (h.type === 'teaser') toast(t('teaser'));
+}
+
+// ---------- Клик по сцене ----------
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+function onTap(e) {
+  if (state === 'intro' || state === 'entering' || tour?.justStopped()) return;
+  ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  ray.far = 30;
+  const objs = [...carObjs.map((o) => o.root), ...hotspots.filter((h) => h.type === 'teaser').map((h) => h.root)];
+  const hit = ray.intersectObjects(objs, true)[0];
+  if (!hit) return;
+  const pick = hit.object.userData.pick;
+  if (!pick) return;
+  if (pick.type === 'car') openCar(pick.index);
+  else if (pick.type === 'teaser') toast(t('teaser'));
+}
+
+// ---------- Карточка машины ----------
+function viewpoint(i) {
+  const o = carObjs[i], { L, W, H } = o.spec;
+  const center = new THREE.Vector3();
+  o.root.getWorldPosition(center);
+  const q = new THREE.Quaternion();
+  o.root.getWorldQuaternion(q);
+  const fx = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+  const sz = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+  const skip = o.collider || colliders.find((c) => c.type === 'circle');
+  // На узком экране горизонтальный угол обзора мал — отходим дальше, если позволяет зал.
+  const scales = innerWidth < innerHeight ? [1.75, 1.4, 1] : innerWidth < 720 ? [1.3, 1] : [1];
+  // Машину не должны загораживать соседние машины, колонны и мебель.
+  const clear = (p) => {
+    const d = Math.hypot(center.x - p.x, center.z - p.z), stop = d - Math.max(L, W) * 0.5;
+    for (let t = 0.6; t < stop; t += 0.3) {
+      const x = p.x + ((center.x - p.x) * t) / d, z = p.z + ((center.z - p.z) * t) / d;
+      if (colliders.some((cl) => cl !== skip && insideCollider(x, z, cl, 0.05))) return false;
+    }
+    return true;
+  };
+  let c = null, first = null, fallback = null;
+  // Сначала ищем ракурс спереди на любом масштабе и только потом — сзади: машина на подиуме
+  // крутится, и при взгляде носом в стену «передняя» точка есть только вблизи.
+  for (const front of [true, false]) {
+    for (const k of scales) {
+      const a = (L * 0.5 + 2.2) * k, b = (W * 0.5 + 2.5) * k;
+      const cands = [[a, b], [a, -b], [-a * 0.9, b], [-a * 0.9, -b], [a + 1, 0]].map(([lx, lz], n) => ({
+        n,
+        x: center.x + fx.x * lx + sz.x * lz,
+        z: center.z + fx.z * lx + sz.z * lz,
+      }));
+      first = first || cands[0];
+      const free = cands.filter((p) => (!front || (p.n !== 2 && p.n !== 3)) && isFree(p.x, p.z, skip));
+      // Среди ракурсов спереди-сбоку — ближе к центру зала.
+      free.sort((p, q2) => (q2.n < 2) - (p.n < 2) || Math.hypot(p.x, p.z + 12) - Math.hypot(q2.x, q2.z + 12));
+      fallback = fallback || free[0];
+      const ok = free.filter(clear);
+      if (ok.length) { c = ok[0]; break; }
+    }
+    if (c) break;
+  }
+  c = c || fallback || first;
+  return { pos: new THREE.Vector3(c.x, 1.55, c.z), target: center.clone().setY(H * 0.42 + center.y) };
+}
+
+function openCar(i, { done } = {}) {
+  if (state === 'intro' || state === 'entering') return;
+  if (i !== current) sound?.stopEngine();
+  current = i;
+  state = 'card';
+  closeDrawer();
+  renderCard();
+  $('#card').classList.add('show');
+  minimap?.setCurrent(i);
+  const vp = viewpoint(i);
+  const dx = vp.target.x - vp.pos.x, dz = vp.target.z - vp.pos.z;
+  const yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(vp.target.y - vp.pos.y, Math.hypot(dx, dz));
+  // Карточка закрывает левый низ (на телефоне — низ): сдвигаем машину вправо / вверх.
+  const narrow = innerWidth < 720;
+  // В режиме показа летим медленнее, как камера оператора.
+  travel.travel(vp.pos, yaw + (narrow ? 0 : 0.16), pitch - (narrow ? 0.2 : 0.03), { dur: tour?.active ? 2.2 : 1.4, done });
+}
+
+function setColorIndex(i, j) {
+  const o = carObjs[i];
+  o.colorIndex = j;
+  setCarColor(o.root, o.spec.colors[j]);
+  if (state === 'card' && current === i) renderCard();
+}
+
+// Общий вид от входа вглубь зала.
+function goHome(done) {
+  const zone = ZONES.find((q) => q.id === 'entry');
+  const pos = new THREE.Vector3(zone.at[0], 1.65, zone.at[1]);
+  const a = lookAngles(pos, zone.look);
+  closeCard();
+  travel.travel(pos, a.yaw, a.pitch, { dur: 2.2, done });
+}
+
+function closeCard() {
+  if (state !== 'card') return;
+  state = 'walk';
+  sound?.stopEngine();
+  $('#card').classList.remove('show');
+  minimap?.setCurrent(-1);
+}
+
+// ---------- Переходы по схеме зала ----------
+// Ближайшая свободная точка к (x, z): сама точка или рядом, не дальше maxR метров.
+function nearestFree(x, z, maxR = 2.6) {
+  if (isFree(x, z)) return { x, z };
+  for (let r = 0.3; r <= maxR; r += 0.3) {
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (isFree(px, pz)) return { x: px, z: pz };
+    }
+  }
+  return null;
+}
+
+function lookAngles(pos, [tx, ty, tz]) {
+  const dx = tx - pos.x, dz = tz - pos.z;
+  return { yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(ty - pos.y, Math.hypot(dx, dz)) };
+}
+
+function closeMapIfSmall() {
+  if (mobile || innerWidth < 721) setMap(false);
+}
+
+// Встать в точку (x, z) и, если она внутри зоны, посмотреть на зону; иначе взгляд не меняется.
+function goPoint(x, z) {
+  if (state !== 'walk' && state !== 'card') return;
+  const spot = nearestFree(x, z);
+  if (!spot) return toast(t('noSpot'));
+  const pos = new THREE.Vector3(spot.x, 1.65, spot.z);
+  const zone = ZONES.find((q) => x >= q.rect[0] && x <= q.rect[2] && z >= q.rect[1] && z <= q.rect[3]);
+  const a = zone ? lookAngles(pos, zone.look) : { yaw: controls.yaw, pitch: controls.pitch };
+  closeCard();
+  travel.travel(pos, a.yaw, a.pitch);
+  closeMapIfSmall();
+}
+
+function goZone(id) {
+  if (state !== 'walk' && state !== 'card') return;
+  const zone = ZONES.find((q) => q.id === id);
+  const spot = zone && nearestFree(zone.at[0], zone.at[1]);
+  if (!spot) return toast(t('noSpot'));
+  const pos = new THREE.Vector3(spot.x, 1.65, spot.z);
+  const a = lookAngles(pos, zone.look);
+  closeCard();
+  travel.travel(pos, a.yaw, a.pitch);
+  closeMapIfSmall();
+}
+
+function setMap(on) {
+  if (!minimap) return;
+  minimap.setOpen(on);
+  $('#tool-map').setAttribute('aria-pressed', String(on));
+}
+
+// ---------- AR: «поставить машину у себя во дворе» ----------
+// Android (Chrome с ARCore) — WebXR, iPhone и iPad — Quick Look (файл USDZ). Остальным кнопку не показываем.
+// Модуль ar.js грузится в фоне только на устройствах, где AR есть; на настоящем телефоне он не проверялся (см. README).
+let arKind = null;
+let arMod = null;
+let arSession = null;
+const arCache = new Map(); // «машина:цвет» → ссылка на готовый USDZ
+const arLoad = () => (arMod ??= import('./ar.js'));
+
+async function detectAR() {
+  try {
+    if (navigator.xr && (await navigator.xr.isSessionSupported('immersive-ar'))) return 'webxr';
+  } catch {}
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return ios && document.createElement('a').relList?.supports?.('ar') ? 'quicklook' : null;
+}
+
+// Машина для AR: файл модели тот же, что в зале (на телефоне — облегчённый), но краска отдельная и одним цветом
+// (двухцветный верх Maybach для двора не нужен). Упрощённая версия для AR портила кузов и колёса, поэтому её нет.
+async function buildArCar(i) {
+  const o = carObjs[i], spec = { ...o.spec, twoTone: 0 };
+  const m = (await loadManifest()).find((x) => x.id === spec.id);
+  let root;
+  if (m) {
+    const src = await loadGLB((mobile || lowQuality) && m.lo ? m.lo : m.file);
+    root = new THREE.Group();
+    swapIn(root, buildModelCar(src, spec));
+  } else {
+    root = buildCar(spec);
+  }
+  setCarColor(root, { ...spec.colors[o.colorIndex], lower: undefined });
+  return root;
+}
+
+// Пока идёт AR, зал не рисуем (телефон не должен греться) и звук зала выключаем.
+function pauseForAR() {
+  renderer.setAnimationLoop(null);
+  const soundWasOn = sound.enabled;
+  if (soundWasOn) { sound.setEnabled(false); syncSound(); }
+  return () => {
+    renderer.setAnimationLoop(loop);
+    if (soundWasOn) { sound.setEnabled(true); syncSound(); }
+    tour.touch();
+  };
+}
+
+async function startAR(i) {
+  const chip = $('[data-act="ar"]', $('#card'));
+  if (chip.disabled || arSession) return;
+  chip.disabled = true;
+  try {
+    const mod = await arLoad();
+    if (arKind === 'webxr') {
+      let resume = () => {}, ended = false;
+      const s = await mod.startWebXR({
+        build: () => buildArCar(i),
+        overlay: $('#ar-ui'),
+        onStart: () => { resume = pauseForAR(); },
+        onEnd: () => { ended = true; arSession = null; resume(); },
+      });
+      if (!ended) arSession = s;
+    } else {
+      await openQuickLook(mod, i, chip);
+    }
+  } catch (e) {
+    console.warn('AR:', e);
+    toast(t('arFail'));
+  } finally {
+    chip.disabled = false;
+    if (state === 'card') renderCard();
+  }
+}
+
+// iPhone: собираем USDZ из той же машины и открываем ссылкой rel="ar". Готовый файл запоминаем.
+async function openQuickLook(mod, i, chip) {
+  const o = carObjs[i], j = o.colorIndex;
+  const key = `${o.spec.id}:${j}`;
+  let url = arCache.get(key);
+  if (!url) {
+    $('span', chip).textContent = t('arPrep');
+    // Пока собирается файл, зал не рисуем: иначе чтение каждой текстуры из видеокарты ждёт кадр зала,
+    // и сборка вместо секунды тянется десятки секунд (проверено: 27 с против 0,6 с).
+    renderer.setAnimationLoop(null);
+    try {
+      await new Promise((r) => setTimeout(r, 40)); // дать показать подпись до тяжёлой сборки
+      url = (await mod.prepareUSDZ(() => buildArCar(i))).url;
+    } finally {
+      renderer.setAnimationLoop(loop);
+    }
+    arCache.set(key, url);
+  }
+  // Пока собирался файл, посетитель мог перейти к другой машине или цвету — тогда ссылка не нужна.
+  if (state !== 'card' || current !== i || o.colorIndex !== j) return;
+  const card = $('#card');
+  card.querySelectorAll('[data-act="ar-link"]').forEach((a) => a.remove());
+  const link = mod.quickLookLink(url, t('arOpen'));
+  link.dataset.act = 'ar-link';
+  chip.after(link);
+  chip.hidden = true;
+  link.click(); // если Safari не принял нажатие не от пальца, ссылка остаётся на карточке — достаточно коснуться её
+}
+
+// Звук
+const audioOk = !!(window.AudioContext || window.webkitAudioContext);
+const soundStored = {
+  get: () => { try { return localStorage.getItem('abozor-sound') === '1'; } catch { return false; } },
+  set: (on) => { try { on ? localStorage.setItem('abozor-sound', '1') : localStorage.removeItem('abozor-sound'); } catch {} },
+};
+async function setSound(on, remember = true) {
+  const p = sound.setEnabled(on);
+  syncSound();
+  const now = await p;
+  if (remember) soundStored.set(now);
+  syncSound();
+}
+function syncSound() {
+  if (!sound) return;
+  const on = sound.enabled;
+  const b = $('#tool-sound');
+  b.hidden = !audioOk;
+  b.classList.toggle('muted', !on);
+  b.setAttribute('aria-pressed', String(on));
+  const text = `${t(on ? 'soundOff' : 'soundOn')} (O)`;
+  b.setAttribute('aria-label', text);
+  b.title = text;
+  syncEngine();
+}
+// Кнопка «Звук двигателя» в карточке: подпись и состояние.
+function syncEngine() {
+  const chip = $('[data-act="engine"]', $('#card'));
+  const run = !!sound?.engineOn;
+  chip.classList.toggle('on', run);
+  $('span', chip).textContent = t(run ? 'engineStop' : 'engineStart');
+}
+
+// День / вечер
+function setNight(on, instant = false) {
+  dayNight.set(on, instant);
+  document.body.classList.toggle('eve', on);
+  $('#tool-time').setAttribute('aria-pressed', String(on));
+  timeTip();
+}
+function timeTip() {
+  if (!dayNight) return;
+  const text = `${t(dayNight.night ? 'toDay' : 'toEve')} (N)`;
+  $('#tool-time').setAttribute('aria-label', text);
+  $('#tool-time').title = text;
+}
+
+function renderCard() {
+  if (current < 0) return;
+  const o = carObjs[current], s = o.spec, c = s.colors[o.colorIndex];
+  const card = $('#card');
+  $('.card-brand', card).textContent = s.brand;
+  $('.card-title', card).textContent = s.model;
+  $('.card-num', card).textContent = `${current + 1} / ${CARS.length}`;
+  const num = (v) => v.toFixed(2).replace('.', ',');
+  const rows = [
+    [t('body'), s.body[lang]],
+    [t('length'), `${num(s.L)} ${t('m')}`],
+    [t('height'), `${num(s.H)} ${t('m')}`],
+    [t('engine'), s.engine],
+    [t('power'), s.power ? `${s.power} ${t('hp')}` : '—'],
+    [t('seats'), s.seats],
+  ];
+  $('.card-specs', card).innerHTML = rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
+  $('.swatches', card).innerHTML = s.colors
+    .map((col, j) => {
+      const bg = col.lower ? `linear-gradient(180deg, ${col.hex} 50%, ${col.lower} 50%)` : col.hex;
+      return `<button class="sw${j === o.colorIndex ? ' on' : ''}" data-j="${j}" style="background:${bg}" aria-label="${esc(col.name[lang])}" title="${esc(col.name[lang])}"></button>`;
+    })
+    .join('');
+  $('.color-name', card).textContent = `${t('color')}: ${c.name[lang]}`;
+  $('.card-price', card).textContent = t('price');
+  $('[data-act="back"]', card).textContent = t('back');
+  $('[data-act="next"]', card).textContent = t('next');
+  $('[data-act="cta"]', card).textContent = t('cta');
+  $('[data-act="engine"]', card).hidden = !s.sound || !audioOk;
+  syncEngine();
+  card.querySelectorAll('[data-act="ar-link"]').forEach((a) => a.remove());
+  const arChip = $('[data-act="ar"]', card);
+  arChip.hidden = !arKind;
+  $('span', arChip).textContent = t('ar');
+}
+
+// ---------- Окна ----------
+function openModal(html) {
+  $('#modal .modal-body').innerHTML = html;
+  $('#modal').classList.add('show');
+  $('#modal .modal-close').setAttribute('aria-label', t('close'));
+}
+function closeModal() {
+  $('#modal').classList.remove('show');
+}
+
+function openContact(carName) {
+  const links = [];
+  if (CONTACT.telegram) links.push(`<a class="btn accent" href="${esc(CONTACT.telegram)}" target="_blank" rel="noopener">${esc(t('telegram'))}</a>`);
+  if (CONTACT.phone) links.push(`<a class="btn ghost" href="tel:${esc(CONTACT.phone.replace(/\s/g, ''))}">${esc(t('call'))} · ${esc(CONTACT.phone)}</a>`);
+  if (CONTACT.instagram) links.push(`<a class="btn ghost" href="${esc(CONTACT.instagram)}" target="_blank" rel="noopener">${esc(t('instagram'))}</a>`);
+  const none = !links.length;
+  if (none) links.push(`<button class="btn accent" disabled>${esc(t('telegram'))}</button>`, `<button class="btn ghost" disabled>${esc(t('call'))}</button>`);
+  openModal(`
+    <div class="modal-logo">${logoSVG()}</div>
+    <h3>${esc(t('contactTitle'))}</h3>
+    ${carName ? `<p class="modal-car">${esc(carName)}</p>` : ''}
+    <p>${esc(t('contactText'))}</p>
+    <div class="contact-btns">${links.join('')}</div>
+    ${none ? `<p class="muted">${esc(t('contactMissing'))}</p>` : ''}`);
+}
+
+function openAbout() {
+  const credits = modelCredits.length
+    ? `<div class="credits"><h4>${esc(t('creditsTitle'))}</h4><ul>${modelCredits
+        .map((m) => `<li><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title || m.id)}</a> — ${esc(m.author || '')}${m.license ? `, <span>${esc(m.license)}</span>` : ''}</li>`)
+        .join('')}</ul></div>`
+    : '';
+  openModal(`<div class="modal-logo">${logoSVG()}</div><h3>${esc(t('aboutTitle'))}</h3><p>${esc(t('aboutText'))}</p>${credits}`);
+}
+
+let toastTimer = 0;
+function toast(msg) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function openDrawer() {
+  const list = $('#carlist ul');
+  list.innerHTML = CARS.map(
+    (s, i) => `<li><button data-i="${i}"><span class="n">${i + 1}</span><span class="nm"><b>${esc(s.brand)}</b> ${esc(s.model)}</span><span class="bd">${esc(s.body[lang])}</span></button></li>`,
+  ).join('');
+  $('#carlist').classList.add('show');
+}
+function closeDrawer() {
+  $('#carlist').classList.remove('show');
+}
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
+
+function enter() {
+  if (state !== 'intro') return;
+  state = 'entering';
+  $('#intro').classList.remove('show');
+  const inside = new THREE.Vector3(0, 1.65, -2.6);
+  const look = new THREE.Vector3(0, 1.45, -20);
+  controls.flyToLook(new THREE.Vector3(0, 1.7, 3.2), look, 2.6, () => {
+    controls.flyToLook(inside, look, 1.3, () => {
+      state = 'walk';
+      controls.enabled = true;
+      document.body.classList.add('inside');
+      tour.touch();
+      // На компьютере схема сразу открыта, на телефоне — по кнопке.
+      if (!mobile && innerWidth >= 900) setMap(true);
+    });
+  });
+}
+
+function buildUI() {
+  $$('.logo-slot').forEach((el) => (el.innerHTML = logoSVG()));
+  $('#btn-enter').addEventListener('click', enter);
+  $('#btn-about').addEventListener('click', openAbout);
+  $('#btn-manager').addEventListener('click', () => openContact());
+  $('#btn-fs').addEventListener('click', toggleFullscreen);
+  $('#tool-map').addEventListener('click', () => setMap(!minimap.open));
+  $('#btn-cars').addEventListener('click', () => ($('#carlist').classList.contains('show') ? closeDrawer() : openDrawer()));
+  $('#carlist').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-i]');
+    if (b) {
+      if (state === 'intro') enter();
+      else openCar(+b.dataset.i);
+    }
+    if (e.target.closest('.drawer-close')) closeDrawer();
+  });
+  $$('[data-lang]').forEach((b) => b.addEventListener('click', () => setLang(b.dataset.lang)));
+  $('#modal').addEventListener('click', (e) => {
+    if (e.target.id === 'modal' || e.target.closest('.modal-close')) closeModal();
+  });
+  const card = $('#card');
+  card.addEventListener('click', (e) => {
+    const sw = e.target.closest('.sw');
+    if (sw) {
+      setColorIndex(current, +sw.dataset.j);
+      return;
+    }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'back') closeCard();
+    if (act === 'next') openCar((current + 1) % CARS.length);
+    if (act === 'cta') {
+      const s = carObjs[current].spec;
+      openContact(`${s.brand} ${s.model}`);
+    }
+    if (act === 'engine') sound.engineToggle(carObjs[current].spec.sound).then(syncSound);
+    if (act === 'ar') startAR(current);
+  });
+
+  addEventListener('keydown', (e) => {
+    if (e.target.closest && e.target.closest('input, textarea')) return;
+    if (e.code === 'Escape') {
+      if ($('#modal').classList.contains('show')) closeModal();
+      else if ($('#carlist').classList.contains('show')) closeDrawer();
+      else closeCard();
+      return;
+    }
+    if (e.code === 'KeyF') return toggleFullscreen();
+    if (e.code === 'KeyN') return setNight(!dayNight.night);
+    if (e.code === 'KeyO') return setSound(!sound.enabled);
+    if (state === 'intro' && (e.code === 'Enter' || e.code === 'Space')) return enter();
+    if (state !== 'walk' && state !== 'card') return;
+    if (e.code === 'KeyM') return setMap(!minimap.open);
+    if (e.code === 'KeyT') return tour.toggle();
+    const d = /^(Digit|Numpad)([1-9])$/.exec(e.code);
+    if (d && +d[2] <= CARS.length) return openCar(+d[2] - 1);
+    if (e.code === 'KeyE' && state === 'walk' && target >= 0) activate(hotspots[target]);
+  });
+}
+
+function setLang(l) {
+  lang = l;
+  localStorage.setItem('abozor-lang', l);
+  applyLang();
+}
+
+function applyLang() {
+  document.documentElement.lang = lang;
+  $$('[data-i18n]').forEach((el) => (el.textContent = t(el.dataset.i18n)));
+  $$('[data-lang]').forEach((b) => b.classList.toggle('on', b.dataset.lang === lang));
+  $('#btn-fs').setAttribute('aria-label', t('fullscreen'));
+  const tip = (id, text) => { $(id).setAttribute('aria-label', text); $(id).title = text; };
+  tip('#tool-map', `${t('map')} (M)`);
+  tip('#tool-tour', `${t('tour')} (T)`);
+  timeTip();
+  syncSound();
+  minimap?.labels();
+  $('#hint').textContent = touch ? t('hintTouch') : t('hintDesktop');
+  for (const h of hotspots) {
+    $('.hs-name', h.el).textContent = h.type === 'teaser' ? t('teaser') : h.name;
+    $('.hs-hint', h.el).textContent = touch ? t('tap') : t('press');
+  }
+  if ($('#carlist').classList.contains('show')) openDrawer();
+  renderCard();
+}
+
+function onResize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.fov = w < h ? 72 : 60;
+  camera.updateProjectionMatrix();
+}
+
+// ---------- Цикл ----------
+const clock = new THREE.Clock();
+function loop() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const time = clock.elapsedTime;
+  if (state === 'intro' && !controls.tween) {
+    camera.position.set(INTRO_POS.x + Math.sin(time * 0.18) * 2.2, INTRO_POS.y, INTRO_POS.z + Math.cos(time * 0.13) * 0.8);
+    controls.lookAt(FACADE);
+  }
+  if (state === 'card' && controls.moving && !controls.tween) closeCard();
+  controls.update(dt);
+  dayNight.update(dt);
+  sound.update(dt, { z: camera.position.z, speed: Math.hypot(controls.vel.x, controls.vel.z), walking: state === 'walk' && controls.enabled && controls.moving });
+  tour.update(dt);
+  showroom.update(dt, time, camera.position);
+  minimap.update();
+  updateLabels();
+  renderer.render(scene, camera);
+}
+
+init().catch((err) => {
+  console.error(err);
+  $('#loader').innerHTML = `<p class="err">WebGL error: ${esc(err.message || err)}</p>`;
+});
+
+// Для автотестов
+window.__abozor = {
+  get state() { return state; },
+  enter, openCar, closeCard, camera, renderer, carObjs,
+  get decor() { return decorObjs; },
+  viewpoint: (i) => viewpoint(i),
+  colliders,
+  ZONES, isFree, nearestFree, goPoint, goZone, setMap,
+  get travel() { return travel; },
+  get minimap() { return minimap; },
+  get tour() { return tour; },
+  get dayNight() { return dayNight; },
+  get sound() { return sound; },
+  setNight,
+  setSound,
+  setArKind(k) { arKind = k; if (state === 'card') renderCard(); },
+  buildArCar,
+  get arSession() { return arSession; },
+  get controls() { return controls; },
+  // Отладка: материалы машины i и подсветка тех, что подходят под выражение.
+  mats(i) {
+    const out = new Map();
+    carObjs[i].root.traverse((o) => o.isMesh && out.set(o.material.name, (out.get(o.material.name) || 0) + 1));
+    return [...out].map(([n, k]) => `${n} ×${k}`).join('\n');
+  },
+  highlight(i, pattern) {
+    const rx = new RegExp(pattern, 'i');
+    const hl = new THREE.MeshBasicMaterial({ color: 0xff00ff });
+    carObjs[i].root.traverse((o) => o.isMesh && rx.test(o.material.name) && (o.material = hl));
+  },
+  // Отладка: камера вокруг машины i под углом ang (0 = спереди), на расстоянии dist.
+  view(i, ang = 0.8, dist = 6.5, h = 1.4) {
+    closeCard();
+    state = 'walk';
+    const o = carObjs[i];
+    const c = new THREE.Vector3();
+    o.root.getWorldPosition(c);
+    const q = new THREE.Quaternion();
+    o.root.getWorldQuaternion(q);
+    const f = new THREE.Vector3(1, 0, 0).applyQuaternion(q), s = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    const p = c.clone().addScaledVector(f, Math.cos(ang) * dist).addScaledVector(s, Math.sin(ang) * dist);
+    p.y = h;
+    camera.position.copy(p);
+    controls.lookAt(c.clone().setY(o.spec.H * 0.45 + c.y));
+  },
+};

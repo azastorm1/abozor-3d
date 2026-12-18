@@ -1,0 +1,74 @@
+[
+  {
+    "id": "maybach",
+    "file": "models/maybach.glb",
+    "lo": "models/maybach.lo.glb",
+    "url": "https://sketchfab.com/3d-models/2021-mercedes-maybach-s680-improvement-7832bab8efd746fd960aeb3b16d0aa32",
+    "title": "2021 Mercedes- Maybach S680 (Improvement)",
+    "author": "Nazh Design ✔",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "g63",
+    "file": "models/g63.glb",
+    "lo": "models/g63.lo.glb",
+    "url": "https://sketchfab.com/3d-models/mersedes-benz-g63-amg-e5e2a1d2238048a1a494b3df983c16bb",
+    "title": "Mersedes-Benz G63 AMG",
+    "author": "Black Snow",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "ghost",
+    "file": "models/ghost.glb",
+    "lo": "models/ghost.lo.glb",
+    "url": "https://sketchfab.com/3d-models/rolls-royce-ghost-4a590f4afa094fa8b407a14db77a63a8",
+    "title": "Rolls-Royce Ghost",
+    "author": "Black Snow",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "escalade",
+    "file": "models/escalade.glb",
+    "lo": "models/escalade.lo.glb",
+    "url": "https://sketchfab.com/3d-models/cadillac-escalade-premium-56c704d6b1ce473eb835023c18e3c3d6",
+    "title": "Cadillac Escalade Premium",
+    "author": "RPMRender",
+    "license": "Free Standard"
+  },
+  {
+    "id": "x7",
+    "file": "models/x7.glb",
+    "lo": "models/x7.lo.glb",
+    "url": "https://sketchfab.com/3d-models/bmw-x7-m60i-5664218111d345c6b79c64ae48c6dd8b",
+    "title": "BMW X7 M60i",
+    "author": "Gerda",
+    "license": "Free Standard"
+  },
+  {
+    "id": "bmw5",
+    "file": "models/bmw5.glb",
+    "lo": "models/bmw5.lo.glb",
+    "url": "https://sketchfab.com/3d-models/bmw-5-series-sedan-g30-lci-c2910a4e0d154f2ebdc41e6265eaaac3",
+    "title": "BMW 5-Series Sedan (G30) LCI",
+    "author": "Mona x Supercars",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "ram",
+    "file": "models/ram.glb",
+    "lo": "models/ram.lo.glb",
+    "url": "https://sketchfab.com/3d-models/my-2022-ram-1500-trx-3123474650104dcdb152d494e8c5ae32",
+    "title": "MY 2022 RAM 1500 TRX",
+    "author": "Emmanual Robinson, Jr.",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "corniche",
+    "file": "models/corniche.glb",
+    "lo": "models/corniche.lo.glb",
+    "url": "https://sketchfab.com/3d-models/rolls-royce-silver-shadow-1965-1980-aa77c85a6d5049cfad067fb4a40af97d",
+    "title": "Rolls-Royce Silver Shadow 1965 1980",
+    "author": "ig.ghazigfx",
+    "license": "CC Attribution"
+  }
+]
