@@ -242,8 +242,8 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     const xc = (x0 + x1) / 2, len = x1 - x0, z1 = minZ + OFFICE_DEPTH, zm = minZ + OFFICE_DEPTH / 2;
     box(0.12, 3.3, OFFICE_DEPTH, mat.wallDark, x0, 1.65, zm);
     box(0.12, 3.3, OFFICE_DEPTH, mat.wallDark, x1, 1.65, zm);
-    box(0.12, 3.3, 0.12, mat.frame, x0, 1.65, z1);
-    box(0.12, 3.3, 0.12, mat.frame, x1, 1.65, z1);
+    box(0.14, 3.3, 0.12, mat.frame, x0, 1.65, z1);
+    box(0.14, 3.3, 0.12, mat.frame, x1, 1.65, z1);
     box(len + 0.1, 0.6, OFFICE_DEPTH + 0.1, mat.wallDark, xc, 3.6, zm);
     planeAt(len, 3.3, mat.glassOffice, xc, 1.65, z1);
     planeAt(3.2, 0.4, officeSign, xc, 3.6, z1 + 0.12);
@@ -344,12 +344,16 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   planeAt(8, 11.6, cloud, -20, H - 0.02, minZ + 5.8, Math.PI / 2, 0);
 
   // ---------- Снаружи: оболочка здания, вывеска, портал ----------
-  box(W + 0.8, 0.9, 0.36, mat.band, cx, H + 0.45, 0.17);
+  box(W + 0.82, 0.9, 0.36, mat.band, cx, H + 0.45, 0.17);
   box(W + 0.8, 2.3, 0.5, mat.cladding, cx, H + 0.9 + 1.15, 0.24);
-  box(W + 0.8, 0.3, D + 0.8, mat.roof, cx, H + 3.2, cz);
-  box(0.4, H + 3.2, D + 0.4, mat.cladding, minX - 0.2, (H + 3.2) / 2, cz);
-  box(0.4, H + 3.2, D + 0.4, mat.cladding, maxX + 0.2, (H + 3.2) / 2, cz);
-  box(W + 0.8, H + 3.2, 0.4, mat.cladding, cx, (H + 3.2) / 2, minZ - 0.2);
+  box(W + 0.84, 0.3, D + 0.84, mat.roof, cx, H + 3.2, cz); // на 2 см шире обшивки: снаружи тоже без совпадающих граней
+  // обшивка отступает от внутренних стен на 6 см: в одной плоскости с ними стена рассыпается на полосы
+  box(0.34, H + 3.2, D + 0.4, mat.cladding, minX - 0.23, (H + 3.2) / 2, cz);
+  box(0.34, H + 3.2, D + 0.4, mat.cladding, maxX + 0.23, (H + 3.2) / 2, cz);
+  box(W + 0.8, H + 3.2, 0.34, mat.cladding, cx, (H + 3.2) / 2, minZ - 0.23);
+  // передние углы: стойки закрывают 6 см между витражом и обшивкой
+  box(0.14, H, 0.14, mat.frame, minX - 0.03, H / 2, 0.04);
+  box(0.14, H, 0.14, mat.frame, maxX + 0.03, H / 2, 0.04);
   const sign = T.wordmarkTexture({ size: 260, text: '#f2f2f0' });
   const signH = 2.05;
   const sm = new THREE.MeshBasicMaterial({ map: sign.texture, transparent: true, color: 0xf4f4f4 });
@@ -366,9 +370,10 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   const portal = new THREE.Group();
   group.add(portal);
   const pd = 1.9;
-  box(1.6, 4.4, pd, mat.white, -3.0, 2.2, pd / 2, portal);
-  box(0.7, 4.4, pd, mat.white, 2.55, 2.2, pd / 2, portal);
-  box(6.7, 0.8, pd, mat.white, -0.45, 4.0, pd / 2, portal);
+  const portBack = 0.03, portLen = pd - portBack, portZ = portBack + portLen / 2; // задняя грань не в плоскости стекла, иначе рябь
+  box(1.6, 4.4, portLen, mat.white, -3.0, 2.2, portZ, portal);
+  box(0.7, 4.4, portLen, mat.white, 2.55, 2.2, portZ, portal);
+  box(6.7, 0.8, portLen, mat.white, -0.45, 4.0, portZ, portal);
   const ps = new THREE.MeshBasicMaterial({ map: T.pillarSignTexture() });
   planeAt(1.3, 1.3, ps, -3.0, 2.7, pd + 0.005);
 
