@@ -164,7 +164,7 @@ export class WalkControls {
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
     const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
     const tx = (fx * f + rx * s) * sp, tz = (fz * f + rz * s) * sp;
-    const a = Math.min(1, dt * 9);
+    const a = Math.min(1, dt * 16); // разгон и остановка за ~0,06 с: при 9 управление ощущалось вязким, «с задержкой»
     this.vel.x += (tx - this.vel.x) * a;
     this.vel.z += (tz - this.vel.z) * a;
     cam.position.x += this.vel.x * dt;

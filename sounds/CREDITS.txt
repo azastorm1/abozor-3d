@@ -1,0 +1,12 @@
+Записи звука (все — Creative Commons 0 / CC0 1.0, Freesound; лицензия проверена на странице каждой записи).
+Файлы в этой папке — обрезки, склейки и нормализация этих записей; оригиналы не изменяются в источнике.
+
+engines/v8c.mp3   — inspire153, «1978 Cadillac Eldorado Biarritz – Engine Start, Exhaust Idle, Revving and Shutdown» — https://freesound.org/s/873856/
+engines/r4.mp3    — ladako, «VEHCar_Hyundai IX53 Start Stop Engine Run» — https://freesound.org/s/555319/
+engines/vtwin.mp3 — valeriocn, «Harley Davidson RoadKing MCJ aftermarket pipes» — https://freesound.org/s/869327/
+engines/s63.mp3   — marcelweiss, «S63 AMG V8 Engine Revs» — https://freesound.org/s/505321/
+engines/v12.mp3   — Janosch-JR, «V12 Engine - Short Rev» — https://freesound.org/s/484191/
+engines/i6.mp3    — dudebrobrodude, «Inline Six» — https://freesound.org/s/466715/
+steps.mp3         — PandaKub, «Walking on Tile with Shoes» — https://freesound.org/s/256904/
+
+Это записи моторов похожего типа, а не именно тех машин, что стоят в зале: на странице карточки звук подстроен по высоте и громкости.

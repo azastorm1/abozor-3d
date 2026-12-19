@@ -16,7 +16,8 @@ function el(name, attrs = {}, parent) {
   return e;
 }
 
-// cars: [{ root, L, W, num, kind: 'car' | 'decor' | 'teaser', podium }] — num есть у машин с карточкой.
+// cars: [{ root, L, W, idx, num, kind: 'car' | 'decor' | 'teaser', podium }] — idx есть у всех машин с карточкой (по нажатию
+// она откроется), num — цифра на схеме — только у главных восьми.
 export function initMinimap({ root, getLang, cars, colliders, podium, camera, controls, onCar, onZone, onPoint }) {
   const pad = 0.8;
   const W = HALL.maxX - HALL.minX, D = HALL.maxZ - HALL.minZ;
@@ -42,7 +43,7 @@ export function initMinimap({ root, getLang, cars, colliders, podium, camera, co
 
   // Машины. Угол в SVG — минус поворот по y в сцене (нос у машины смотрит вдоль её локальной оси x).
   const carEls = cars.map((c) => {
-    const g = el('g', { class: `mm-car ${c.kind}`, 'data-car': c.num ? c.num - 1 : null }, svg);
+    const g = el('g', { class: `mm-car ${c.kind}`, 'data-car': c.idx ?? null }, svg);
     el('rect', { x: -c.L / 2, y: -c.W / 2, width: c.L, height: c.W, rx: 0.6 }, g);
     el('rect', { class: 'nose', x: c.L / 2 - 1.0, y: -c.W / 2 + 0.3, width: 0.5, height: c.W - 0.6, rx: 0.2 }, g);
     return { c, g, key: '', num: null };
@@ -130,7 +131,7 @@ export function initMinimap({ root, getLang, cars, colliders, podium, camera, co
     update,
     labels,
     setCurrent(i) {
-      for (const e of carEls) e.g.classList.toggle('on', e.c.num - 1 === i);
+      for (const e of carEls) e.g.classList.toggle('on', e.c.idx === i);
     },
     setOpen(on) {
       root.classList.toggle('show', on);

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import * as T from './textures.js';
-import { ZONES } from './layout.js';
+import { ZONES, VIP, OFFICE_ROOMS, OFFICE_DEPTH, SHUTTER, ISLAND, DESK, TREE, FURNITURE } from './layout.js';
 
 export const HALL = { minX: -24, maxX: 24, minZ: -28, maxZ: 0, H: 6 };
 
@@ -76,11 +76,12 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     column: std(0x3b3e43, 0.7),
     white: std(0xf0f0ee, 0.5),
     led: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+    ledPlain: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
     ledCool: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.88, 1.2), toneMapped: false }),
     frame: std(0x17181b, 0.4, 0.6),
     glassOut: new THREE.MeshStandardMaterial({ color: 0x1d2a33, metalness: 0.9, roughness: 0.04, transparent: true, opacity: 0.38, depthWrite: false, envMap: skyEnv, envMapIntensity: 1.2 }),
     glassIn: new THREE.MeshStandardMaterial({ color: 0x9aa8b3, metalness: 0.5, roughness: 0.05, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.BackSide }),
-    glassOffice: new THREE.MeshStandardMaterial({ color: 0xa8b4bd, metalness: 0.4, roughness: 0.05, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }),
+    glassOffice: new THREE.MeshStandardMaterial({ color: 0xa8b4bd, metalness: 0.4, roughness: 0.05, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
     sofa: std(0xe9e6e0, 0.95),
     deskTop: std(0xf4f4f2, 0.35),
     desk: std(0x1a1b1e, 0.45, 0.3),
@@ -137,9 +138,9 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     for (let x = -22.5; x <= 22.5; x += 2.6) {
       const xx = x + (row % 2) * 1.3;
       if (xx > 22.8) continue;
-      if (Math.abs(xx) < 10.3 && z < -14.6) continue; // над VIP — натяжной потолок
-      if (Math.abs(xx) < 2.6 && z < -10) continue; // шевроны перед VIP
-      if (xx > 13.8 && z < -16.2) continue; // уголок классики
+      if (Math.abs(xx - VIP.x) < VIP.w / 2 + 0.5 && z < -14.6) continue; // над VIP — натяжной потолок
+      if (Math.abs(xx - VIP.x) < 2.6 && z < -10) continue; // шевроны перед VIP
+      if (xx < -15.8 && z < -16.2) continue; // уголок классики
       spots.push([xx, z]);
     }
   }
@@ -201,94 +202,146 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   });
 
   // ---------- VIP-зона: светящаяся стена, красная дорожка, натяжной потолок ----------
+  // Ниша на задней стене у западного края (как на видео): положение и ширина — VIP из layout.js.
+  const vx = VIP.x, vw = VIP.w;
   const vipWall = new THREE.MeshBasicMaterial({ map: T.backlitWallTexture(), color: 0xeeeeee });
-  planeAt(19.6, 4.9, vipWall, 0, 2.75, minZ + 0.03);
-  box(20.2, 0.5, 0.4, mat.wallDark, 0, 0.0, minZ + 0.2);
-  box(20.2, 0.8, 0.6, mat.frame, 0, 5.6, minZ + 0.3);
-  mirrorX((s) => box(0.3, H, 1.2, mat.wallDark, s * 10.1, H / 2, minZ + 0.6));
+  planeAt(vw - 0.4, 4.9, vipWall, vx, 2.75, minZ + 0.03);
+  box(vw + 0.2, 0.5, 0.4, mat.wallDark, vx, 0.0, minZ + 0.2);
+  box(vw + 0.2, 0.8, 0.6, mat.frame, vx, 5.6, minZ + 0.3);
+  mirrorX((s) => box(0.3, H, 1.2, mat.wallDark, vx + s * (vw / 2 + 0.1), H / 2, minZ + 0.6));
   const carpet = T.carpetTexture();
   carpet.repeat.set(6, 4);
-  box(19.4, 0.024, 12.6, new THREE.MeshStandardMaterial({ map: carpet, roughness: 1 }), 0, 0.012, minZ + 6.6);
+  box(vw - 0.2, 0.024, 12.6, new THREE.MeshStandardMaterial({ map: carpet, roughness: 1 }), vx, 0.012, minZ + 6.6);
   const vipCloud = new THREE.MeshBasicMaterial({ map: T.cloudTexture(), color: 0xe4e4e4 });
-  planeAt(20, 13, vipCloud, 0, H - 0.35, minZ + 6.6, Math.PI / 2, 0);
-  box(20.6, 0.4, 0.3, mat.frame, 0, H - 0.25, minZ + 13.2);
+  planeAt(vw + 0.4, 13, vipCloud, vx, H - 0.35, minZ + 6.6, Math.PI / 2, 0);
+  box(vw + 1.0, 0.4, 0.3, mat.frame, vx, H - 0.25, minZ + 13.2);
   // LED-шевроны перед VIP-зоной
   const chevGeo = new THREE.BoxGeometry(0.06, 0.03, 2.4);
   for (let i = 0; i < 5; i++) {
     const zz = minZ + 13.9 + i * 0.75;
     for (const s of [-1, 1]) {
-      const c = new THREE.Mesh(chevGeo, mat.led);
-      c.position.set(s * 0.92, H - 0.05, zz + 0.45);
+      const c = new THREE.Mesh(chevGeo, mat.ledPlain);
+      c.position.set(vx + s * 0.92, H - 0.05, zz + 0.45);
       c.rotation.y = s * 1.0;
       group.add(c);
     }
   }
   // Подиум для главной машины
+  const { x: px, z: pz, r: pr } = VIP.podium;
   const podium = new THREE.Group();
-  podium.position.set(0, 0, -21.2);
+  podium.position.set(px, 0, pz);
   group.add(podium);
-  mesh(new THREE.CylinderGeometry(3.1, 3.2, 0.16, 64), mat.podium, 0, 0.08, 0, podium);
-  const ring = mesh(new THREE.TorusGeometry(3.12, 0.018, 8, 96), mat.led, 0, 0.165, 0, podium);
+  mesh(new THREE.CylinderGeometry(pr - 0.1, pr, 0.16, 64), mat.podium, 0, 0.08, 0, podium);
+  const ring = mesh(new THREE.TorusGeometry(pr - 0.08, 0.018, 8, 96), mat.ledPlain, 0, 0.165, 0, podium);
   ring.rotation.x = Math.PI / 2;
-  colliders.push({ type: 'circle', x: 0, z: -21.2, r: 3.25, h: 2.0, kind: 'podium' });
+  colliders.push({ type: 'circle', x: px, z: pz, r: pr + 0.05, h: 2.0, kind: 'podium' });
 
-  // ---------- Кабинеты Sales Manager вдоль левой стены ----------
+  // ---------- Кабинеты Sales Manager вдоль задней стены (стеклом в зал) ----------
   const officeSign = new THREE.MeshBasicMaterial({ map: T.textSignTexture('SALES MANAGER', { size: 44 }) });
-  for (const [z0, z1] of [[-26, -20.6], [-20.2, -14.8], [-14.4, -9]]) {
-    const zc = (z0 + z1) / 2, len = z1 - z0, x0 = minX, x1 = minX + 4;
-    box(0.12, 3.3, 0.12, mat.frame, x1, 1.65, z0);
+  for (const [x0, x1] of OFFICE_ROOMS) {
+    const xc = (x0 + x1) / 2, len = x1 - x0, z1 = minZ + OFFICE_DEPTH, zm = minZ + OFFICE_DEPTH / 2;
+    box(0.12, 3.3, OFFICE_DEPTH, mat.wallDark, x0, 1.65, zm);
+    box(0.12, 3.3, OFFICE_DEPTH, mat.wallDark, x1, 1.65, zm);
+    box(0.12, 3.3, 0.12, mat.frame, x0, 1.65, z1);
     box(0.12, 3.3, 0.12, mat.frame, x1, 1.65, z1);
-    box(4, 3.3, 0.12, mat.wallDark, x0 + 2, 1.65, z0);
-    box(4, 3.3, 0.12, mat.wallDark, x0 + 2, 1.65, z1);
-    box(4.1, 0.6, len + 0.1, mat.wallDark, x0 + 2.05, 3.6, zc);
-    planeAt(len, 3.3, mat.glassOffice, x1, 1.65, zc, 0, Math.PI / 2);
-    planeAt(3.2, 0.4, officeSign, x1 + 0.12, 3.6, zc, 0, Math.PI / 2);
-    box(0.9, 0.75, 1.8, mat.deskTop, x0 + 1.4, 0.375, zc);
-    box(0.06, 0.4, 0.6, mat.desk, x0 + 1.15, 0.98, zc);
-    box(0.55, 0.9, 0.55, mat.desk, x0 + 2.4, 0.45, zc);
-    mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.5, 20), mat.pot, x0 + 0.5, 0.25, z1 - 0.5);
-    mesh(new THREE.SphereGeometry(0.45, 16, 12), mat.plant, x0 + 0.5, 0.85, z1 - 0.5);
+    box(len + 0.1, 0.6, OFFICE_DEPTH + 0.1, mat.wallDark, xc, 3.6, zm);
+    planeAt(len, 3.3, mat.glassOffice, xc, 1.65, z1);
+    planeAt(3.2, 0.4, officeSign, xc, 3.6, z1 + 0.12);
+    box(1.8, 0.75, 0.9, mat.deskTop, xc, 0.375, minZ + 1.5);
+    box(0.6, 0.4, 0.06, mat.desk, xc, 0.98, minZ + 1.2);
+    box(0.55, 0.9, 0.55, mat.desk, xc, 0.45, minZ + 2.5);
+    mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.5, 20), mat.pot, x1 - 0.5, 0.25, minZ + 0.5);
+    mesh(new THREE.SphereGeometry(0.45, 16, 12), mat.plant, x1 - 0.5, 0.85, minZ + 0.5);
   }
-  solid(minX + 2.05, -17.5, 2.15, 8.6, 0, { h: 3.9, kind: 'offices' });
+  const rooms = FURNITURE.find((f) => f[0] === 'кабинеты');
+  solid(rooms[1], rooms[2], rooms[3], rooms[4], 0, { h: 3.9, kind: 'offices' });
 
-  // Стойка менеджера в зале
+  // Роллетные ворота в задней стене у восточного торца (за ними — белая RAM и накрытая машина)
+  const sx = (SHUTTER.x0 + SHUTTER.x1) / 2, sw = SHUTTER.x1 - SHUTTER.x0;
+  const slats = document.createElement('canvas');
+  slats.width = 64;
+  slats.height = 256;
+  const sg = slats.getContext('2d');
+  sg.fillStyle = '#62676e';
+  sg.fillRect(0, 0, 64, 256);
+  for (let y = 0; y < 256; y += 10) {
+    sg.fillStyle = 'rgba(0,0,0,0.35)';
+    sg.fillRect(0, y, 64, 2);
+    sg.fillStyle = 'rgba(255,255,255,0.07)';
+    sg.fillRect(0, y + 2, 64, 2);
+  }
+  const slatTex = new THREE.CanvasTexture(slats);
+  slatTex.colorSpace = THREE.SRGBColorSpace;
+  slatTex.wrapS = slatTex.wrapT = THREE.RepeatWrapping;
+  slatTex.repeat.set(1, SHUTTER.h / 2.4);
+  const roll = new THREE.MeshStandardMaterial({ map: slatTex, roughness: 0.6, metalness: 0.5 });
+  box(sw + 0.9, SHUTTER.h + 0.5, 0.5, mat.wallDark, sx, (SHUTTER.h + 0.5) / 2, minZ + 0.25);
+  planeAt(sw, SHUTTER.h, roll, sx, SHUTTER.h / 2, minZ + 0.52);
+  box(sw + 0.3, 0.3, 0.2, mat.frame, sx, SHUTTER.h + 0.1, minZ + 0.55);
+
+  // Стойка менеджера в зале: чёрный куб у западных окон, рядом ёлка (как на видео)
   const desk = new THREE.Group();
-  desk.position.set(-15.2, 0, -22.4);
-  desk.rotation.y = Math.PI / 2;
+  desk.position.set(DESK.x, 0, DESK.z);
   group.add(desk);
-  box(3.4, 1.05, 0.9, mat.desk, 0, 0.525, 0, desk);
-  box(3.5, 0.05, 1.0, mat.deskTop, 0, 1.075, 0, desk);
-  box(0.6, 0.36, 0.04, mat.frame, 0.6, 1.3, -0.2, desk);
+  box(1.8, 1.05, 1.1, mat.desk, 0, 0.525, 0, desk);
+  box(1.9, 0.05, 1.2, mat.deskTop, 0, 1.075, 0, desk);
+  box(0.6, 0.36, 0.04, mat.frame, 0.4, 1.3, -0.2, desk);
   const deskSign = new THREE.MeshBasicMaterial({ map: T.wordmarkTexture({ size: 120, text: '#e9e9e7' }).texture, transparent: true });
-  const ds = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.38), deskSign);
-  ds.position.set(0, 0.62, 0.456);
+  const ds = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.22), deskSign);
+  ds.position.set(0, 0.62, 0.556);
   desk.add(ds);
-  solid(-15.2, -22.4, 0.55, 1.8, 0, { h: 1.6, kind: 'desk' });
+  solid(DESK.x, DESK.z, 0.9, 0.55, 0, { h: 1.6, kind: 'desk' });
 
-  // ---------- Лаунж у окна ----------
-  const lounge = new THREE.Group();
-  lounge.position.set(19.2, 0, -3.6);
-  group.add(lounge);
-  box(3.6, 0.42, 1.0, mat.sofa, 0, 0.21, 0, lounge);
-  box(3.6, 0.5, 0.25, mat.sofa, 0, 0.62, -0.38, lounge);
-  box(1.0, 0.42, 2.4, mat.sofa, -2.3, 0.21, 0.7, lounge);
-  box(0.25, 0.5, 2.4, mat.sofa, -2.68, 0.62, 0.7, lounge);
-  box(1.3, 0.32, 0.8, mat.desk, 0.1, 0.16, 1.3, lounge);
-  mesh(new THREE.CylinderGeometry(0.35, 0.28, 0.7, 20), mat.pot, 2.6, 0.35, -0.2, lounge);
-  mesh(new THREE.SphereGeometry(0.75, 18, 14), mat.plant, 2.6, 1.45, -0.2, lounge);
-  solid(18.2, -3.0, 2.9, 1.6, 0, { h: 2.3, kind: 'lounge' });
+  const tree = new THREE.Group();
+  tree.position.set(TREE.x, 0, TREE.z);
+  group.add(tree);
+  const needles = std(0x1f4d2b, 0.95);
+  mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.5, 10), mat.desk, 0, 0.25, 0, tree);
+  [[1.15, 1.4, 0.45], [0.9, 1.3, 1.25], [0.62, 1.2, 2.05], [0.34, 0.9, 2.75]].forEach(([r, h, y]) => mesh(new THREE.ConeGeometry(r, h, 14), needles, 0, y + h / 2, 0, tree));
+  // огоньки и шары одним проходом отрисовки каждый
+  const bulbs = (count, color, size, basic) => {
+    const im = new THREE.InstancedMesh(new THREE.SphereGeometry(size, 6, 5), basic ? new THREE.MeshBasicMaterial({ color, toneMapped: false }) : std(color, 0.35, 0.6), count);
+    const m = new THREE.Matrix4();
+    for (let i = 0; i < count; i++) {
+      const t = (i * 0.6180339) % 1, a = i * 2.399;
+      const y = 0.7 + t * 2.2, r = (1 - (y - 0.45) / 2.6) * 1.0 * 0.92;
+      im.setMatrixAt(i, m.makeTranslation(Math.cos(a) * r, y, Math.sin(a) * r));
+    }
+    tree.add(im);
+  };
+  bulbs(46, 0xffd98a, 0.045, true);
+  bulbs(24, 0xc9a24a, 0.07, false);
+  bulbs(14, 0xa3252f, 0.07, false);
+
+  // ---------- Лаунж-остров: клумба с растениями, белая изогнутая скамья и круглый жёлтый ковёр ----------
+  const island = new THREE.Group();
+  island.position.set(ISLAND.x, 0, ISLAND.z);
+  group.add(island);
+  const rug = mesh(new THREE.CircleGeometry(2.4, 48), std(0xd6b84a, 1), 0.9, 0.014, 0.7, island);
+  rug.rotation.x = -Math.PI / 2;
+  const bench = new THREE.Shape();
+  const r0 = 1.55, r1 = 2.35, a0 = Math.PI * 1.08, a1 = Math.PI * 1.92;
+  bench.absarc(0, 0, r1, a0, a1, false);
+  bench.absarc(0, 0, r0, a1, a0, true);
+  bench.closePath();
+  const benchGeo = new THREE.ExtrudeGeometry(bench, { depth: 0.36, bevelEnabled: true, bevelThickness: 0.07, bevelSize: 0.07, bevelSegments: 3, curveSegments: 28 });
+  benchGeo.rotateX(-Math.PI / 2); // дуга ложится на пол (её нижняя половина оказывается со стороны зала), толщина идёт вверх
+  mesh(benchGeo, mat.sofa, 0, 0.07, 0, island);
+  mesh(new THREE.BoxGeometry(2.4, 0.5, 0.9), mat.pot, 0, 0.25, -0.1, island);
+  for (const [dx, dy, dz, r] of [[-0.7, 1.35, -0.15, 0.55], [0.1, 1.7, -0.2, 0.62], [0.8, 1.3, -0.05, 0.5], [0, 1.1, 0.15, 0.45]]) mesh(new THREE.SphereGeometry(r, 14, 11), mat.plant, dx, dy, dz, island);
+  solid(ISLAND.x, ISLAND.z, 3.1, 2.3, 0, { h: 2.0, kind: 'lounge' });
 
   // ---------- Уголок классики: панно, деревянный пол, LED-рамка ----------
   const wood = T.woodTexture();
-  wood.repeat.set(2.4, 2.8);
-  box(10, 0.02, 11.6, new THREE.MeshStandardMaterial({ map: wood, roughness: 0.55 }), 19, 0.01, minZ + 5.8);
+  wood.repeat.set(2.0, 2.8);
+  box(8, 0.02, 11.6, new THREE.MeshStandardMaterial({ map: wood, roughness: 0.55 }), -20, 0.01, minZ + 5.8);
   const mural = new THREE.MeshBasicMaterial({ map: T.muralTexture(), color: 0xeeeeee });
-  planeAt(10.6, 4.7, mural, maxX - 0.03, 2.65, minZ + 5.8, 0, -Math.PI / 2);
-  box(10.6, 0.6, 0.6, mat.wallDark, 19, H - 0.3, minZ + 11.6);
-  box(0.6, 0.6, 11.6, mat.wallDark, 14, H - 0.3, minZ + 5.8);
-  box(10.6, 0.03, 0.05, mat.ledCool, 19, H - 0.62, minZ + 11.3);
-  box(0.05, 0.03, 11.6, mat.ledCool, 14.3, H - 0.62, minZ + 5.8);
-  planeAt(10, 11.6, cloud, 19, H - 0.02, minZ + 5.8, Math.PI / 2, 0);
+  planeAt(10.6, 4.7, mural, minX + 0.03, 2.65, minZ + 5.8, 0, Math.PI / 2);
+  box(8.6, 0.6, 0.6, mat.wallDark, -20, H - 0.3, minZ + 11.6);
+  box(0.6, 0.6, 11.6, mat.wallDark, -16, H - 0.3, minZ + 5.8);
+  box(8.6, 0.03, 0.05, mat.ledCool, -20, H - 0.62, minZ + 11.3);
+  box(0.05, 0.03, 11.6, mat.ledCool, -16.3, H - 0.62, minZ + 5.8);
+  planeAt(8, 11.6, cloud, -20, H - 0.02, minZ + 5.8, Math.PI / 2, 0);
 
   // ---------- Снаружи: оболочка здания, вывеска, портал ----------
   box(W + 0.8, 0.9, 0.36, mat.band, 0, H + 0.45, 0.17);
@@ -434,8 +487,9 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   return {
     colliders,
     podium,
+    floor,
     setTime,
-    deskPos: new THREE.Vector3(-15.2, 1.3, -22.4),
+    deskPos: new THREE.Vector3(DESK.x, 1.5, DESK.z),
     update(dt, t, cam) {
       podium.rotation.y += dt * 0.12;
       for (const a of anims) a(dt, t, cam);
@@ -475,8 +529,8 @@ export function buildInteriorEnv(renderer, night = false) {
   win.position.set(0, 1.5, 13.95);
   win.rotation.y = Math.PI;
   s.add(win);
-  const vip = new THREE.Mesh(new THREE.PlaneGeometry(18, 4.6), bright(2.6));
-  vip.position.set(0, 1.6, -13.95);
+  const vip = new THREE.Mesh(new THREE.PlaneGeometry(VIP.w - 0.4, 4.6), bright(2.6));
+  vip.position.set(VIP.x, 1.6, -13.95);
   s.add(vip);
   const pm = new THREE.PMREMGenerator(renderer);
   const tex = pm.fromScene(s, 0.02).texture;

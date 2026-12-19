@@ -46,6 +46,7 @@ function windowGlass() {
     name: 'window-glass',
     color: 0x0b0d11, metalness: 0, roughness: 0.03, transparent: true, opacity: 0.78,
     depthWrite: false, envMapIntensity: 1.6, side: THREE.DoubleSide,
+    forceSinglePass: true, // иначе three.js рисует двусторонние прозрачные материалы в два прохода и каждый кадр пересобирает программу
   });
   return tint;
 }
@@ -118,6 +119,7 @@ export function buildModelCar(src, spec, opts = {}) {
         c.transparent = true;
         c.opacity = Math.min(m.opacity, 0.35);
         c.depthWrite = false;
+        c.forceSinglePass = true;
         cloned.set(m, c);
       }
       return cloned.get(m);
@@ -139,6 +141,10 @@ export function buildModelCar(src, spec, opts = {}) {
     o.material = Array.isArray(o.material) ? out : out[0];
   });
   hidden.forEach((o) => o.removeFromParent());
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m.transparent) m.forceSinglePass = true;
+  });
 
   // Двухцветная окраска (Maybach): нижняя половина — копия кузова со своим материалом,
   // разделение по высоте делает setupTwoTone плоскостями отсечения.

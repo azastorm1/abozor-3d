@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { CARS, BASES, DECOR, CONTACT, I18N } from './data.js';
+import { CARS, BASES, DECOR, TEASER, CONTACT, I18N, SOUND_CREDITS } from './data.js';
 import { buildShowroom, buildInteriorEnv, buildSkyEnv, HALL, ZONES } from './showroom.js';
+import { createReflectionTwins } from './reflect.js';
 import { buildCar, setCarColor, setupTwoTone } from './cars.js';
 import { WalkControls } from './controls.js';
 import { createTravel } from './travel.js';
@@ -22,6 +23,8 @@ document.body.classList.toggle('touch', touch);
 
 let lang = localStorage.getItem('abozor-lang') === 'ru' ? 'ru' : 'uz';
 const t = (k) => I18N[lang][k] ?? k;
+// Поле данных может быть строкой или { uz, ru }.
+const loc = (v) => (v && typeof v === 'object' ? v[lang] : v);
 
 // ---------- Рендер ----------
 const canvas = $('#scene');
@@ -45,7 +48,7 @@ let target = -1;
 const colliders = [];
 const carObjs = [];
 const hotspots = [];
-let showroom, controls, travel, minimap, tour, dayNight, sound;
+let showroom, controls, travel, minimap, tour, dayNight, sound, reflection;
 let teaserRoot = null;
 
 // ---------- Столкновения ----------
@@ -104,6 +107,7 @@ async function init() {
   scene.add(sun);
 
   showroom = buildShowroom(scene, renderer, { mobile, skyEnv });
+  reflection = createReflectionTwins(showroom.floor, scene);
   colliders.push(...showroom.colliders);
   dayNight = createDayNight({ renderer, scene, hemi, sun, showroom, interiorDay: interiorEnv, skyDay: skyEnv, onSkyEnv: (e) => (skyEnvMap = e) });
 
@@ -130,26 +134,41 @@ async function init() {
   // Машина под чехлом — «скоро в салоне»
   const teaserSpec = { type: 'sedan', style: 'generic', L: 5.0, W: 1.95, H: 1.5, colors: [{ hex: '#dddddd' }] };
   const teaser = buildCar(teaserSpec, { covered: true });
-  teaser.position.set(12.4, 0, -3.8);
-  teaser.rotation.y = -0.35 - Math.PI / 2;
+  teaser.position.set(TEASER.pos[0], 0, TEASER.pos[1]);
+  teaser.rotation.y = TEASER.heading - Math.PI / 2;
   scene.add(teaser);
   teaser.traverse((o) => (o.userData.pick = { type: 'teaser' }));
-  colliders.push({ type: 'box', x: 12.4, z: -3.8, hx: 2.55, hz: 1.0, rot: teaser.rotation.y, h: 1.5 });
+  colliders.push({ type: 'box', x: TEASER.pos[0], z: TEASER.pos[1], hx: 2.55, hz: 1.0, rot: teaser.rotation.y, h: 1.5 });
   hotspots.push({ type: 'teaser', name: '', height: 1.95, root: teaser });
   teaserRoot = teaser;
 
-  // Машины-«массовка»: ещё по одной машине тех же моделей, как стоят в зале на фото.
-  // Без метки и карточки, но со столкновением; пока грузится модель — простая машина из кода.
+  // Остальные машины зала (как стоят на фото): такие же, как главные, — с меткой, карточкой, цветами и столкновением.
+  // Они идут в списке после восьми главных; пока грузится модель, стоит простая машина из кода.
   for (const d of DECOR) {
     const base = BASES.find((c) => c.id === d.model);
     if (!base || (d.heavy && (mobile || lowQuality))) continue;
-    const spec = { ...base, ...(d.L && { L: d.L }), ...(d.W && { W: d.W }), ...(d.H && { H: d.H }), twoTone: 0, colors: [base.colors[d.color ?? 0]] };
-    const car = buildCar(spec);
+    const { L: bL, W: bW, H: bH } = base;
+    const spec = {
+      ...base, ...d.card,
+      L: d.L ?? bL, W: d.W ?? bW, H: d.H ?? bH,
+      pos: d.pos, heading: d.heading, decor: true,
+      // клон на подиум не ставим; двухцветный верх оставляем только там, где он нужен (бордово-чёрный Maybach)
+      podium: false, twoTone: d.twoTone ? base.twoTone || 0.6 : 0,
+    };
+    const colorIndex = clamp(d.color ?? 0, 0, spec.colors.length - 1);
+    const car = buildCar({ ...spec, colors: [spec.colors[colorIndex]] });
     car.position.set(d.pos[0], 0, d.pos[1]);
     car.rotation.y = d.heading - Math.PI / 2;
     scene.add(car);
-    colliders.push({ type: 'box', x: d.pos[0], z: d.pos[1], hx: spec.L / 2 + 0.05, hz: spec.W / 2 + 0.05, rot: car.rotation.y, h: spec.H });
-    decorObjs.push({ id: d.model, spec, root: car, model: d.model, sky: false });
+    if (spec.twoTone) setupTwoTone(car, 0);
+    const collider = { type: 'box', x: d.pos[0], z: d.pos[1], hx: spec.L / 2 + 0.05, hz: spec.W / 2 + 0.05, rot: car.rotation.y, h: spec.H };
+    colliders.push(collider);
+    const index = carObjs.length;
+    car.traverse((o) => (o.userData.pick = { type: 'car', index }));
+    const obj = { spec, root: car, collider, colorIndex, decor: true, model: d.model, sky: false };
+    carObjs.push(obj);
+    decorObjs.push(obj);
+    hotspots.push({ type: 'car', decor: true, index, name: `${spec.brand} ${spec.model}`, height: spec.H + 0.45, root: car });
   }
 
   // Стойка менеджера
@@ -182,9 +201,9 @@ async function init() {
     podium: showroom.podium,
     camera,
     controls,
+    // idx — номер машины в carObjs (по нажатию откроется карточка); num — цифра на схеме, она только у восьми главных
     cars: [
-      ...carObjs.map((o, i) => ({ root: o.root, L: o.spec.L, W: o.spec.W, num: i + 1, kind: 'car', podium: !!o.spec.podium })),
-      ...decorObjs.map((d) => ({ root: d.root, L: d.spec.L, W: d.spec.W, kind: 'decor' })),
+      ...carObjs.map((o, i) => ({ root: o.root, L: o.spec.L, W: o.spec.W, idx: i, num: o.decor ? 0 : i + 1, kind: o.decor ? 'decor' : 'car', podium: !!o.spec.podium })),
       { root: teaserRoot, L: 5.0, W: 1.95, kind: 'teaser' },
     ],
     onCar: (i) => { closeMapIfSmall(); openCar(i); },
@@ -249,6 +268,12 @@ async function init() {
   onResize();
 
   renderer.compile(scene, camera);
+  // и тот же набор шейдеров для прохода отражения в полу — иначе они соберутся в первом же кадре зала
+  reflection.withTwins(scene, () => {
+    renderer.setRenderTarget(showroom.floor.getRenderTarget());
+    renderer.compile(scene, camera);
+    renderer.setRenderTarget(null);
+  });
   renderer.render(scene, camera);
   $('#loader').classList.add('done');
   $('#intro').classList.add('show');
@@ -276,12 +301,32 @@ let modelCredits = [];
 // Ещё и «?lo» в адресе — облегчённые модели и без тяжёлой массовки, как на телефоне.
 const lowQuality = new URLSearchParams(location.search).has('lo');
 
+// Шейдеры новой машины собираем заранее и без остановки кадров (compileAsync), сразу в двух вариантах:
+// для экрана и для прохода отражения в полу. Иначе они собирались бы в первом кадре с этой машиной — заметный «подвис».
+async function warm(group) {
+  try {
+    const jobs = [renderer.compileAsync(group, camera, scene)];
+    const rt = showroom.floor.getRenderTarget?.() ?? showroom.floor.renderTarget;
+    if (rt) {
+      reflection.withTwins(group, () => {
+        renderer.setRenderTarget(rt);
+        jobs.push(renderer.compileAsync(group, camera, scene));
+        renderer.setRenderTarget(null);
+      });
+    }
+    await Promise.all(jobs);
+  } catch (e) {
+    console.warn('compile:', e);
+  }
+}
+
 function swapIn(root, built, extra = {}) {
   for (const old of [...root.children]) {
     root.remove(old);
     old.traverse((n) => n.geometry?.dispose());
   }
   root.add(built.group);
+  reflection?.invalidate();
   Object.assign(root.userData, { paints: built.paints, lowers: built.lowers, paint: built.paints[0] || root.userData.paint }, extra);
 }
 
@@ -292,7 +337,7 @@ async function loadModels() {
   const lo = mobile || new URLSearchParams(location.search).has('lo');
   const file = (m) => (lo && m.lo ? m.lo : m.file);
   const status = $('#models-status');
-  const todo = carObjs.filter((o) => byId.has(o.spec.id));
+  const todo = carObjs.filter((o) => !o.decor && byId.has(o.spec.id));
   let done = 0;
   const progress = () => {
     status.textContent = `${t('models')} ${done}/${todo.length}`;
@@ -303,13 +348,13 @@ async function loadModels() {
     todo.map(async (o) => {
       try {
         const src = await loadGLB(file(byId.get(o.spec.id)));
-        const built = buildModelCar(src, o.spec);
+        const built = buildModelCar(src, o.spec, { color: o.spec.colors[o.colorIndex] });
+        await warm(built.group);
         swapIn(o.root, built);
         const i = carObjs.indexOf(o);
         setCarColor(o.root, o.spec.colors[o.colorIndex]);
         setupTwoTone(o.root, o.spec.podium ? 0.16 : 0);
         o.root.traverse((n) => (n.userData.pick = { type: 'car', index: i }));
-        renderer.compile(o.root, camera);
       } catch (e) {
         console.warn('3D-модель не загрузилась:', o.spec.id, e);
       }
@@ -317,20 +362,30 @@ async function loadModels() {
       progress();
     }),
   );
-  // Массовка в зале и машины на парковке — копии тех же моделей (геометрия общая, лишнего трафика нет).
+  // Остальные машины зала и машины на парковке — копии тех же моделей (геометрия общая, лишнего трафика нет).
   const rest = [...decorObjs, ...parkedObjs];
-  // файлы массовки качаем одновременно (каждая модель — один раз, копии берут её из кэша)
+  // файлы качаем одновременно (каждая модель — один раз, копии берут её из кэша)
   await Promise.all([...new Set(rest.map((p) => p.model))].filter((id) => byId.has(id)).map((id) => loadGLB(file(byId.get(id))).catch(() => {})));
   for (const p of rest) {
     const car = BASES.find((c) => c.id === p.model);
     if (!car || !byId.has(p.model)) continue;
     try {
       const src = await loadGLB(file(byId.get(p.model)));
-      const spec = { ...car, L: p.spec.L, W: p.spec.W, twoTone: 0, colors: p.spec.colors };
-      swapIn(p.root, buildModelCar(src, spec, p.sky ? { envMap: skyEnvMap } : {}));
-      renderer.compile(p.root, camera);
+      const spec = p.decor ? p.spec : { ...car, L: p.spec.L, W: p.spec.W, twoTone: 0, colors: p.spec.colors };
+      const built = buildModelCar(src, spec, { ...(p.sky && { envMap: skyEnvMap }), color: spec.colors[p.colorIndex ?? 0] });
+      await warm(built.group);
+      swapIn(p.root, built);
+      if (p.decor) {
+        // цвет могли сменить, пока модель собиралась; нажимаемость переносим на новую модель
+        setCarColor(p.root, p.spec.colors[p.colorIndex]);
+        if (p.spec.twoTone) setupTwoTone(p.root, 0);
+        const index = carObjs.indexOf(p);
+        p.root.traverse((n) => (n.userData.pick = { type: 'car', index }));
+      }
       await new Promise((r) => setTimeout(r, 0)); // между машинами отдаём кадр, чтобы прогулка не дёргалась
-    } catch {}
+    } catch (e) {
+      console.warn('3D-модель не загрузилась:', p.model, e);
+    }
   }
 }
 
@@ -339,7 +394,7 @@ function buildLabels() {
   const box = $('#labels');
   hotspots.forEach((h, i) => {
     const b = document.createElement('button');
-    b.className = `hs hs-${h.type}`;
+    b.className = `hs hs-${h.type}${h.decor ? ' hs-decor' : ''}`;
     b.innerHTML = '<span class="dot"></span><span class="hs-name"></span><span class="hs-hint"></span>';
     b.addEventListener('click', () => activate(h));
     box.appendChild(b);
@@ -378,7 +433,7 @@ function updateLabels() {
   const w = innerWidth, hgt = innerHeight;
   hotspots.forEach((h, i) => {
     const el = h.el;
-    const maxD = h.type === 'car' ? 17 : 11;
+    const maxD = h.type === 'car' && !h.decor ? 17 : 11;
     proj.copy(h.world).project(camera);
     const vis = walking && h.dist < maxD && proj.z < 1 && Math.abs(proj.x) < 1.1 && Math.abs(proj.y) < 1.1;
     el.classList.toggle('on', vis);
@@ -436,8 +491,29 @@ function viewpoint(i) {
     return true;
   };
   let c = null, first = null, fallback = null;
-  // Сначала ищем ракурс спереди на любом масштабе и только потом — сзади: машина на подиуме
-  // крутится, и при взгляде носом в стену «передняя» точка есть только вблизи.
+  // Поиск по кольцу вокруг машины: от «спереди-сбоку» к бокам, сначала на привычном расстоянии, потом ближе и дальше.
+  // Лучше ракурс спереди-сбоку и подальше от стен, чем вплотную к стене или сзади.
+  const ring = (maxDeg) => {
+    let best = null;
+    for (const k of scales) {
+      for (const m of [1, 1.25, 1.55, 0.85, 0.7]) {
+        for (const deg of [35, -35, 0, 60, -60, 90, -90, 125, -125, 180]) {
+          if (Math.abs(deg) > maxDeg) continue;
+          const th = (deg * Math.PI) / 180;
+          const a = (L * 0.5 + 2.2) * k * m, b = (W * 0.5 + 2.5) * k * m;
+          const lx = Math.cos(th) * a, lz = Math.sin(th) * b;
+          const p = { x: center.x + fx.x * lx + sz.x * lz, z: center.z + fx.z * lx + sz.z * lz };
+          if (!isFree(p.x, p.z, skip) || !clear(p)) continue;
+          const wall = Math.min(p.x - HALL.minX, HALL.maxX - p.x, p.z - HALL.minZ, HALL.maxZ - p.z);
+          const cost = Math.abs(deg) / 30 + Math.abs(m - 1) * 2 + Math.hypot(p.x, p.z + 12) * 0.01 + (k === scales[0] ? 0 : 0.3) + Math.max(0, 2.5 - wall) * 0.5;
+          if (!best || cost < best.cost) best = { ...p, cost };
+        }
+      }
+      if (best) break; // на самом широком масштабе нашлось — дальше не ищем
+    }
+    return best;
+  };
+  // Порядок: 1) пять обычных точек спереди-сбоку; 2) кольцо в пределах ±90° от носа; 3) обычные точки сзади; 4) кольцо целиком.
   for (const front of [true, false]) {
     for (const k of scales) {
       const a = (L * 0.5 + 2.2) * k, b = (W * 0.5 + 2.5) * k;
@@ -455,9 +531,12 @@ function viewpoint(i) {
       if (ok.length) { c = ok[0]; break; }
     }
     if (c) break;
+    if (front) { c = ring(90); if (c) break; }
   }
+  if (!c) c = ring(180);
+  const ok = !!c; // false — свободного и ничем не загороженного места не нашлось, взято запасное
   c = c || fallback || first;
-  return { pos: new THREE.Vector3(c.x, 1.55, c.z), target: center.clone().setY(H * 0.42 + center.y) };
+  return { pos: new THREE.Vector3(c.x, 1.55, c.z), target: center.clone().setY(H * 0.42 + center.y), ok };
 }
 
 function openCar(i, { done } = {}) {
@@ -632,7 +711,7 @@ async function startAR(i) {
 // iPhone: собираем USDZ из той же машины и открываем ссылкой rel="ar". Готовый файл запоминаем.
 async function openQuickLook(mod, i, chip) {
   const o = carObjs[i], j = o.colorIndex;
-  const key = `${o.spec.id}:${j}`;
+  const key = `${o.spec.id}:${o.spec.L}:${j}`;
   let url = arCache.get(key);
   if (!url) {
     $('span', chip).textContent = t('arPrep');
@@ -711,13 +790,13 @@ function renderCard() {
   const card = $('#card');
   $('.card-brand', card).textContent = s.brand;
   $('.card-title', card).textContent = s.model;
-  $('.card-num', card).textContent = `${current + 1} / ${CARS.length}`;
+  $('.card-num', card).textContent = `${current + 1} / ${carObjs.length}`;
   const num = (v) => v.toFixed(2).replace('.', ',');
   const rows = [
-    [t('body'), s.body[lang]],
+    [t('body'), loc(s.body)],
     [t('length'), `${num(s.L)} ${t('m')}`],
     [t('height'), `${num(s.H)} ${t('m')}`],
-    [t('engine'), s.engine],
+    [t('engine'), loc(s.engine)],
     [t('power'), s.power ? `${s.power} ${t('hp')}` : '—'],
     [t('seats'), s.seats],
   ];
@@ -734,6 +813,7 @@ function renderCard() {
   $('[data-act="next"]', card).textContent = t('next');
   $('[data-act="cta"]', card).textContent = t('cta');
   $('[data-act="engine"]', card).hidden = !s.sound || !audioOk;
+  if (s.sound) sound?.preload(s.sound.fam);
   syncEngine();
   card.querySelectorAll('[data-act="ar-link"]').forEach((a) => a.remove());
   const arChip = $('[data-act="ar"]', card);
@@ -773,7 +853,12 @@ function openAbout() {
         .map((m) => `<li><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title || m.id)}</a> — ${esc(m.author || '')}${m.license ? `, <span>${esc(m.license)}</span>` : ''}</li>`)
         .join('')}</ul></div>`
     : '';
-  openModal(`<div class="modal-logo">${logoSVG()}</div><h3>${esc(t('aboutTitle'))}</h3><p>${esc(t('aboutText'))}</p>${credits}`);
+  const soundCredits = audioOk
+    ? `<div class="credits"><h4>${esc(t('soundCreditsTitle'))}</h4><p class="muted">${esc(t('soundNote'))}</p><ul>${SOUND_CREDITS
+        .map((c) => `<li><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a> — ${esc(c.author)}, <span>${esc(c.license)}</span></li>`)
+        .join('')}</ul></div>`
+    : '';
+  openModal(`<div class="modal-logo">${logoSVG()}</div><h3>${esc(t('aboutTitle'))}</h3><p>${esc(t('aboutText'))}</p>${credits}${soundCredits}`);
 }
 
 let toastTimer = 0;
@@ -787,9 +872,16 @@ function toast(msg) {
 
 function openDrawer() {
   const list = $('#carlist ul');
-  list.innerHTML = CARS.map(
-    (s, i) => `<li><button data-i="${i}"><span class="n">${i + 1}</span><span class="nm"><b>${esc(s.brand)}</b> ${esc(s.model)}</span><span class="bd">${esc(s.body[lang])}</span></button></li>`,
-  ).join('');
+  // Сначала восемь главных (их номера 1–8 работают и как клавиши), потом остальные машины зала.
+  list.innerHTML = carObjs
+    .map((o, i) => {
+      const s = o.spec;
+      const sep = i === CARS.length ? `<li class="sep">${esc(t('alsoInHall'))}</li>` : '';
+      const dot = `<i class="cdot" style="background:${esc(s.colors[o.colorIndex].hex)}"></i>`;
+      const on = state === 'card' && i === current ? ' class="on"' : '';
+      return `${sep}<li><button data-i="${i}"${on}><span class="n">${i + 1}</span><span class="nm"><b>${esc(s.brand)}</b> ${esc(s.model)}</span><span class="bd">${dot}${esc(loc(s.body))}</span></button></li>`;
+    })
+    .join('');
   $('#carlist').classList.add('show');
 }
 function closeDrawer() {
@@ -806,7 +898,7 @@ function enter() {
   state = 'entering';
   $('#intro').classList.remove('show');
   const inside = new THREE.Vector3(0, 1.65, -2.6);
-  const look = new THREE.Vector3(0, 1.45, -20);
+  const look = new THREE.Vector3(-6, 1.45, -20);
   controls.flyToLook(new THREE.Vector3(0, 1.7, 3.2), look, 2.6, () => {
     controls.flyToLook(inside, look, 1.3, () => {
       state = 'walk';
@@ -848,7 +940,7 @@ function buildUI() {
     }
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'back') closeCard();
-    if (act === 'next') openCar((current + 1) % CARS.length);
+    if (act === 'next') openCar((current + 1) % carObjs.length);
     if (act === 'cta') {
       const s = carObjs[current].spec;
       openContact(`${s.brand} ${s.model}`);
@@ -912,10 +1004,76 @@ function onResize() {
   camera.updateProjectionMatrix();
 }
 
+// ---------- Плавность ----------
+// Если кадры идут медленно (слабая видеокарта, телефон, огромный экран), по ступеням упрощаем картинку:
+// отражение в полу считается через кадр, потом реже, разрешение снижается, на самой слабой ступени отражения нет.
+// Считаем среднюю длину кадра без самых коротких и самых длинных (10 % с каждой стороны): единичные подвисания
+// (загрузка модели) не в счёт, а частые «через кадр» на 60 Гц — в счёт.
+// «Плохо» — кадр в среднем дольше 19 мс, то есть меньше ~52 кадров/с (на телефоне — 24 мс, ~41 кадр/с).
+// Ровные 60 Гц и любые 90–180 кадров/с трогать не нужно. Если долго было ровно, ступень осторожно возвращается (не больше трёх раз за сеанс).
+const governor = (() => {
+  const LEVELS = [ // [доля разрешения, отражение каждые n кадров (0 — выключено)]
+    [1, 1], [1, 2], [0.85, 2], [0.72, 3], [0.6, 0],
+  ];
+  const maxRatio = renderer.getPixelRatio();
+  const minRatio = mobile ? 0.55 : 0.7;
+  const absSlow = mobile ? 24 : 19;
+  const win = [];
+  let level = 0, sinceChange = 0, calm = 0, slowRuns = 0, probes = 0, probing = false;
+  const apply = () => {
+    const [k, every] = LEVELS[level];
+    const ratio = Math.max(minRatio, maxRatio * k);
+    if (Math.abs(renderer.getPixelRatio() - ratio) > 0.01) {
+      renderer.setPixelRatio(ratio);
+      renderer.setSize(innerWidth, innerHeight);
+    }
+    if (reflection) reflection.every = every;
+    showroom?.floor.material.uniforms.reflMul && (showroom.floor.material.uniforms.reflMul.value = every ? 0.36 : 0);
+  };
+  return {
+    get level() { return level; },
+    get ratio() { return renderer.getPixelRatio(); },
+    set level(n) { level = clamp(n | 0, 0, LEVELS.length - 1); apply(); },
+    // ms — длина прошедшего кадра по часам браузера
+    frame(ms) {
+      if (document.hidden || ms > 250) { win.length = 0; return; }
+      win.push(ms);
+      sinceChange += ms;
+      if (win.length < 60) return;
+      const s = [...win].sort((a, b) => a - b).slice(6, -6);
+      win.length = 0;
+      const avg = s.reduce((a, b) => a + b, 0) / s.length;
+      if (sinceChange < 2500) return; // после смены дать картинке устояться
+      if (avg > absSlow) {
+        calm = 0;
+        if (++slowRuns < 2) return; // нужно два плохих окна подряд
+        slowRuns = 0;
+        if (probing) { probing = false; probes = 99; } // проба вернуть качество не удалась — больше не пробуем
+        if (level < LEVELS.length - 1) { level++; sinceChange = 0; apply(); }
+      } else {
+        slowRuns = 0;
+        probing = false;
+        if (level > 0 && ++calm >= 14 && probes < 3) {
+          calm = 0;
+          probes++;
+          probing = true;
+          level--;
+          sinceChange = 0;
+          apply();
+        }
+      }
+    },
+  };
+})();
+
 // ---------- Цикл ----------
 const clock = new THREE.Clock();
+let lastFrameAt = performance.now();
 function loop() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const nowMs = performance.now();
+  governor.frame(nowMs - lastFrameAt);
+  lastFrameAt = nowMs;
+  const dt = Math.min(clock.getDelta(), 0.08);
   const time = clock.elapsedTime;
   if (state === 'intro' && !controls.tween) {
     camera.position.set(INTRO_POS.x + Math.sin(time * 0.18) * 2.2, INTRO_POS.y, INTRO_POS.z + Math.cos(time * 0.13) * 0.8);
@@ -940,8 +1098,10 @@ init().catch((err) => {
 // Для автотестов
 window.__abozor = {
   get state() { return state; },
-  enter, openCar, closeCard, camera, renderer, carObjs,
+  enter, openCar, closeCard, camera, renderer, scene, carObjs,
   get decor() { return decorObjs; },
+  get governor() { return governor; },
+  get reflection() { return reflection; },
   viewpoint: (i) => viewpoint(i),
   colliders,
   ZONES, isFree, nearestFree, goPoint, goZone, setMap,

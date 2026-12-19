@@ -12,9 +12,8 @@ const C = (hex, uz, ru, extra = {}) => ({ hex, name: { uz, ru }, ...extra });
 const SUV = { uz: 'SUV', ru: 'Внедорожник' };
 const SEDAN = { uz: 'Sedan', ru: 'Седан' };
 
-// Расстановка и порядок — по фото салона. Номера 1–8, список и кнопка «Keyingisi» идут так же,
-// как машины попадаются на фото: лаунж (RAM) → ряд у кабинетов (X7) → окна (BMW 5, Escalade) →
-// VIP-дорожка (G63, Maybach, Rolls-Royce) → уголок классики (Corniche).
+// Расстановка — по видео, снятому в салоне: восемь главных машин с цветами и паспортом. Номера 1–8, список и кнопка «Keyingisi»
+// идут от роллетных ворот: RAM → X7 → BMW 5 → Escalade (окна) → VIP-дорожка (G63, Maybach, Rolls-Royce Ghost) → уголок классики (Corniche).
 // heading: куда смотрит нос машины, радианы; 0 = на вход (+z), π/2 = к +x (вправо), π = вглубь зала.
 export const CARS = [
   {
@@ -30,9 +29,9 @@ export const CARS = [
     },
     id: 'ram', brand: 'RAM', model: '1500 Limited', type: 'pickup', style: 'ram',
     L: 5.92, W: 2.08, H: 1.97, engine: '3.0 R6 Hurricane', power: 420, seats: 5, body: { uz: 'Pikap', ru: 'Пикап' },
-    // Параметры синтезированного звука двигателя: цилиндры, обороты холостого и «отсечки», тембр, грубость, громкость, турбина
-    sound: { cyl: 6, idle: 720, rev: 3300, tone: 0.45, rough: 0.3, loud: 0.85, turbo: 1 },
-    pos: [14.6, -10.8], heading: -1.45,
+    // Звук двигателя: fam — семейство записи (v8c, r4, vtwin, s63, v12, i6), rate — высота тона, gain — громкость, lp — срез верха, Гц
+    sound: { fam: 'i6', rate: 0.88, gain: 1 },
+    pos: [22, -21.0], heading: -0.1,
     colors: [
       C('#eeeeea', 'Oq', 'Белый'),
       C('#0c0c0e', 'Qora', 'Чёрный'),
@@ -46,9 +45,9 @@ export const CARS = [
     glb: { paint: ['inmx7m60i_body$'] },
     id: 'x7', brand: 'BMW', model: 'X7 xDrive40i', type: 'suv', style: 'bmw-x7',
     L: 5.18, W: 2.0, H: 1.83, engine: '3.0 R6 turbo', power: 381, seats: 7, body: SUV,
-    // Параметры синтезированного звука двигателя: цилиндры, обороты холостого и «отсечки», тембр, грубость, громкость, турбина
-    sound: { cyl: 6, idle: 700, rev: 3600, tone: 0.5, rough: 0.15, loud: 0.7, turbo: 1 },
-    pos: [-16.4, -17.5], heading: 1.1,
+    // Звук двигателя: fam — семейство записи (v8c, r4, vtwin, s63, v12, i6), rate — высота тона, gain — громкость, lp — срез верха, Гц
+    sound: { fam: 'i6', rate: 0.95, gain: 0.85 },
+    pos: [9.2, -21.0], heading: 0,
     shape: { hoodY: 1.06, beltY: 1.17, deckY: 1.17 },
     colors: [
       C('#0c0c0e', 'Qora safir', 'Чёрный сапфир'),
@@ -63,9 +62,9 @@ export const CARS = [
     glb: { paint: ['^Meshesuntitledmesh48561Mtl$'] },
     id: 'bmw5', brand: 'BMW', model: '520i', type: 'sedan', style: 'bmw',
     L: 5.06, W: 1.9, H: 1.52, engine: '2.0 R4 turbo', power: 208, seats: 5, body: SEDAN,
-    // Параметры синтезированного звука двигателя: цилиндры, обороты холостого и «отсечки», тембр, грубость, громкость, турбина
-    sound: { cyl: 4, idle: 760, rev: 3900, tone: 0.55, rough: 0.2, loud: 0.65, turbo: 1 },
-    pos: [9.4, -5.4], heading: 2.64,
+    // Звук двигателя: fam — семейство записи (v8c, r4, vtwin, s63, v12, i6), rate — высота тона, gain — громкость, lp — срез верха, Гц
+    sound: { fam: 'r4', rate: 1, gain: 0.8 },
+    pos: [16, -20.6], heading: 0.1,
     shape: { fo: 0.88, ro: 1.05, cowl: 1.66, aTop: 2.32, cTop: 1.22, cabRear: 0.74, hoodY: 0.8, noseY: 0.54 },
     colors: [
       C('#eeeeea', 'Alpin oq', 'Альпийский белый'),
@@ -80,9 +79,9 @@ export const CARS = [
     glb: { paint: ['EPaint_Body'], lens: ['Clear', 'Red_Tint', 'Amber'] },
     id: 'escalade', brand: 'Cadillac', model: 'Escalade', type: 'suv', style: 'cadillac',
     L: 5.38, W: 2.06, H: 1.93, engine: '6.2 V8', power: 420, seats: 7, body: SUV,
-    // Параметры синтезированного звука двигателя: цилиндры, обороты холостого и «отсечки», тембр, грубость, громкость, турбина
-    sound: { cyl: 8, idle: 600, rev: 3200, tone: 0.35, rough: 0.7, loud: 0.95, turbo: 0 },
-    pos: [5.2, -5.9], heading: 3.39,
+    // Звук двигателя: fam — семейство записи (v8c, r4, vtwin, s63, v12, i6), rate — высота тона, gain — громкость, lp — срез верха, Гц
+    sound: { fam: 'v8c', rate: 0.92, gain: 1 },
+    pos: [-5.4, -5.4], heading: -3.25,
     colors: [
       C('#0c0c0e', 'Qora', 'Чёрный'),
       C('#e8e7e3', 'Oq', 'Белый'),
@@ -96,9 +95,9 @@ export const CARS = [
     glb: { paint: ['^bodypaint$'] },
     id: 'g63', brand: 'Mercedes-AMG', model: 'G 63', type: 'g', style: 'g',
     L: 4.87, W: 1.98, H: 1.97, engine: '4.0 V8 biturbo', power: 585, seats: 5, body: SUV,
-    // Параметры синтезированного звука двигателя: цилиндры, обороты холостого и «отсечки», тембр, грубость, громкость, турбина
-    sound: { cyl: 8, idle: 640, rev: 4300, tone: 0.5, rough: 0.8, loud: 1, turbo: 1 },
-    pos: [-6.6, -20.4], heading: 0.38,
+    // Звук двигателя: fam — семейство записи (v8c, r4, vtwin, s63, v12, i6), rate — высота тона, gain — громкость, lp — срез верха, Гц
+    sound: { fam: 's63', rate: 0.9, gain: 1 },
+    pos: [-3, -24.0], heading: -0.35,
     colors: [
       C('#0d0d0f', 'Qora', 'Чёрный'),
       C('#3e4246', 'Matoviy kulrang', 'Матовый серый', { matte: true }),
@@ -119,9 +118,9 @@ export const CARS = [
     },
     id: 'maybach', brand: 'Mercedes-Maybach', model: 'S 680', type: 'sedan', style: 'maybach',
     L: 5.47, W: 1.92, H: 1.51, engine: '6.0 V12 biturbo', power: 612, seats: 4, body: SEDAN,
-    // Параметры синтезированного звука двигателя: цилиндры, обороты холостого и «отсечки», тембр, грубость, громкость, турбина
-    sound: { cyl: 12, idle: 560, rev: 3600, tone: 0.3, rough: 0.05, loud: 0.5, turbo: 0 },
-    pos: [0, -21.2], heading: 0, podium: true, twoTone: 0.6,
+    // Звук двигателя: fam — семейство записи (v8c, r4, vtwin, s63, v12, i6), rate — высота тона, gain — громкость, lp — срез верха, Гц
+    sound: { fam: 'v12', rate: 0.85, gain: 0.75, lp: 3500 },
+    pos: [-8.3, -21.2], heading: 0, podium: true, twoTone: 0.6,
     shape: { fo: 1.0, ro: 1.15, cowl: 1.85, aTop: 2.62, cTop: 1.55, cabRear: 0.95, hoodY: 0.84, noseY: 0.6 },
     colors: [
       C('#0b0b0d', 'Qora obsidian', 'Чёрный обсидиан'),
@@ -136,9 +135,9 @@ export const CARS = [
     glb: { paint: ['^rrghost_paint$', '^rrghost_paint_b$'] },
     id: 'ghost', brand: 'Rolls-Royce', model: 'Ghost', type: 'sedan', style: 'rr',
     L: 5.55, W: 1.98, H: 1.57, engine: '6.75 V12 biturbo', power: 571, seats: 5, body: SEDAN,
-    // Параметры синтезированного звука двигателя: цилиндры, обороты холостого и «отсечки», тембр, грубость, громкость, турбина
-    sound: { cyl: 12, idle: 520, rev: 3300, tone: 0.25, rough: 0.05, loud: 0.45, turbo: 0 },
-    pos: [12.4, -17.0], heading: -0.55,
+    // Звук двигателя: fam — семейство записи (v8c, r4, vtwin, s63, v12, i6), rate — высота тона, gain — громкость, lp — срез верха, Гц
+    sound: { fam: 'v12', rate: 0.8, gain: 0.7, lp: 3000 },
+    pos: [-14.4, -16.6], heading: 0.4,
     shape: { fo: 0.95, ro: 1.2, cowl: 2.05, aTop: 2.8, cTop: 1.55, cabRear: 1.0, hoodY: 0.95, noseY: 0.68, beltY: 1.0, deckY: 1.03 },
     colors: [
       C('#0a0a0b', 'Diamond Black', 'Diamond Black'),
@@ -153,10 +152,10 @@ export const CARS = [
     glb: { paint: ['^body$'] },
     id: 'corniche', brand: 'Rolls-Royce', model: 'Corniche', type: 'classic', style: 'rr-classic',
     L: 5.19, W: 1.83, H: 1.52, engine: '6.75 V8', power: null, seats: 4,
-    // Параметры синтезированного звука двигателя: цилиндры, обороты холостого и «отсечки», тембр, грубость, громкость, турбина
-    sound: { cyl: 8, idle: 500, rev: 3000, tone: 0.3, rough: 0.55, loud: 0.7, turbo: 0 },
+    // Звук двигателя: fam — семейство записи (v8c, r4, vtwin, s63, v12, i6), rate — высота тона, gain — громкость, lp — срез верха, Гц
+    sound: { fam: 'v8c', rate: 0.85, gain: 0.75, lp: 5000 },
     body: { uz: 'Klassik kabriolet', ru: 'Классический кабриолет' },
-    pos: [18.7, -22.2], heading: -0.95,
+    pos: [-18.7, -22.2], heading: 0.95,
     colors: [
       C('#141c33', 'Toʻq koʻk', 'Тёмно-синий'),
       C('#1f3a2e', 'Yashil', 'Зелёный'),
@@ -168,9 +167,9 @@ export const CARS = [
   },
 ];
 
-// Машины без карточки: стоят в зале так же, как на фото, но страницы с характеристиками у них нет
-// (список и данные дилера пока неизвестны). Для каждой — модель из models/, размеры и настройка кузова.
-// Цвет берётся из DC по номеру в DECOR. Размеры — по каталогу модели; у машин на фото модель/год — предположение.
+// Остальные машины из зала (стоят так же, как на фото). Данные карточек — примерные: марка и модель определены
+// по фото, характеристики взяты из каталога производителя для похожей версии. Модель 3D — из models/, размеры — по каталогу.
+// Цвет по умолчанию у каждой машины свой (номер в DECOR), палитра — DC (у классики и мотоцикла своя).
 const DC = [
   C('#0c0c0e', 'Qora', 'Чёрный'),
   C('#ecebe7', 'Oq', 'Белый'),
@@ -180,58 +179,111 @@ const DC = [
   C('#1f3a2e', 'Yashil', 'Зелёный'),
   C('#2c2e31', 'Matoviy grafit', 'Матовый графит', { matte: true }),
 ];
-const X = (id, brand, model, type, L, W, H, paint, extra = {}) => ({ id, brand, model, type, style: 'generic', L, W, H, glb: { paint, ...extra }, colors: DC });
+const DC_CLASSIC = [
+  C('#1f3a2e', 'Yashil', 'Зелёный'),
+  C('#ecebe7', 'Oq', 'Белый'),
+  C('#b85a1c', 'Apelsin rang', 'Оранжевый'),
+  C('#27406b', 'Koʻk', 'Синий'),
+  C('#0c0c0e', 'Qora', 'Чёрный'),
+  C('#a6a9ad', 'Kumush', 'Серебристый', { metal: true }),
+];
+const WAGON = { uz: 'Universal', ru: 'Универсал' };
+const GRAN = { uz: 'Gran kupe', ru: 'Гран-купе' };
+const COUPE = { uz: 'Klassik kupe', ru: 'Классическое купе' };
+const MOTO = { uz: 'Mototsikl', ru: 'Мотоцикл' };
+// X(id, марка, модель, тип, L, W, H, краска, настройки модели, карточка { body, engine, power, seats, sound, colors })
+// engine — строка или { uz, ru }. Нет sound — нет и кнопки «Звук двигателя» (электромобиль). sound: { fam, rate, gain, lp } —
+// запись мотора похожего типа из sounds/engines (не настоящий мотор именно этой машины), подстроенная по высоте и громкости.
+const X = (id, brand, model, type, L, W, H, paint, extra, card) => ({
+  id, brand, model, type, style: 'generic', L, W, H, glb: { paint, ...extra },
+  colors: DC, ...card,
+});
 export const EXTRA = [
-  X('sclass', 'Mercedes-Benz', 'S 500', 'sedan', 5.18, 1.95, 1.51, ['bodychromeremappaint'], { flip: true }),
-  X('lexus', 'Lexus', 'ES 300h', 'sedan', 4.98, 1.87, 1.45, ['^Meshpart1Mtl$']),
-  X('camry', 'Toyota', 'Camry', 'sedan', 4.88, 1.84, 1.45, ['^Paint_Color$']),
-  X('m8', 'BMW', 'M8 Gran Coupé', 'sedan', 5.01, 1.93, 1.39, ['^material$']),
-  X('bz4x', 'Toyota', 'bZ4X', 'suv', 4.69, 1.86, 1.65, ['^CarPaint$']),
-  X('x5', 'BMW', 'X5', 'suv', 4.92, 2.0, 1.74, ['^CarPaint$']),
-  X('x6', 'BMW', 'X6', 'suv', 4.94, 2.0, 1.7, ['^Carro_Pintura$']),
-  X('defender', 'Land Rover', 'Defender 110', 'g', 5.02, 1.99, 1.97, ['black_matt$', 'body_2$'], { mats: { '2020red$': { color: '#2b2d30', metalness: 0.85, roughness: 0.3 }, 'rims_bump$': { color: '#2b2d30', metalness: 0.85, roughness: 0.3 } } }),
-  X('gle', 'Mercedes-Benz', 'GLE', 'suv', 5.0, 2.0, 1.78, ['^Polar_White$']),
-  X('mgls', 'Mercedes-Maybach', 'GLS 600', 'suv', 5.21, 2.03, 1.84, ['gls_paint\\.021']),
-  X('estate', 'Mercedes-Benz', 'C-Class Estate', 'sedan', 4.75, 1.82, 1.46, ['Selenite_Gray_Metallic']),
-  X('e9', 'BMW', '3.0 CS', 'classic', 4.66, 1.68, 1.37, ['CarPaint_CSL_Base']),
-  X('moto', 'Cruiser', 'Motorcycle', 'classic', 2.35, 0.9, 1.1, [], { flip: true }),
+  X('sclass', 'Mercedes-Benz', 'S 500 4MATIC', 'sedan', 5.18, 1.95, 1.51, ['bodychromeremappaint'], { flip: true },
+    { body: SEDAN, engine: '3.0 R6 turbo', power: 435, seats: 5, sound: { fam: 'i6', rate: 1.02, gain: 0.7, lp: 5000 } }),
+  X('lexus', 'Lexus', 'ES 300h', 'sedan', 4.98, 1.87, 1.45, ['^Meshpart1Mtl$'], {},
+    { body: SEDAN, engine: { uz: '2.5 gibrid', ru: '2.5 гибрид' }, power: 215, seats: 5, sound: { fam: 'r4', rate: 0.92, gain: 0.5, lp: 5000 } }),
+  X('camry', 'Toyota', 'Camry', 'sedan', 4.88, 1.84, 1.45, ['^Paint_Color$'], {},
+    { body: SEDAN, engine: '2.5 R4', power: 200, seats: 5, sound: { fam: 'r4', rate: 0.96, gain: 0.7 } }),
+  X('m8', 'BMW', 'M8 Gran Coupé', 'sedan', 5.01, 1.93, 1.39, ['^material$'], {},
+    { body: GRAN, engine: '4.4 V8 biturbo', power: 625, seats: 4, sound: { fam: 's63', rate: 1.08, gain: 1 } }),
+  X('bz4x', 'Toyota', 'bZ4X', 'suv', 4.69, 1.86, 1.65, ['^CarPaint$'], {},
+    { body: SUV, engine: { uz: 'Elektr, 2 ta motor', ru: 'Электро, 2 мотора' }, power: 217, seats: 5 }),
+  X('x5', 'BMW', 'X5 xDrive40i', 'suv', 4.92, 2.0, 1.74, ['^CarPaint$'], {},
+    { body: SUV, engine: '3.0 R6 turbo', power: 381, seats: 5, sound: { fam: 'i6', rate: 1, gain: 0.85 } }),
+  X('x6', 'BMW', 'X6 xDrive40i', 'suv', 4.94, 2.0, 1.7, ['^Carro_Pintura$'], {},
+    { body: { uz: 'Kupe-krossover', ru: 'Купе-кроссовер' }, engine: '3.0 R6 turbo', power: 381, seats: 5, sound: { fam: 'i6', rate: 1, gain: 0.85 } }),
+  X('defender', 'Land Rover', 'Defender 110', 'g', 5.02, 1.99, 1.97, ['black_matt$', 'body_2$'],
+    { mats: { '2020red$': { color: '#2b2d30', metalness: 0.85, roughness: 0.3 }, 'rims_bump$': { color: '#2b2d30', metalness: 0.85, roughness: 0.3 } } },
+    { body: SUV, engine: '3.0 R6 turbo', power: 400, seats: 5, sound: { fam: 'i6', rate: 0.9, gain: 1 } }),
+  X('gle', 'Mercedes-Benz', 'GLE 450', 'suv', 5.0, 2.0, 1.78, ['^Polar_White$'], {},
+    { body: SUV, engine: '3.0 R6 turbo', power: 367, seats: 5, sound: { fam: 'i6', rate: 0.96, gain: 0.85 } }),
+  X('mgls', 'Mercedes-Maybach', 'GLS 600', 'suv', 5.21, 2.03, 1.84, ['gls_paint\\.021'], {},
+    { body: SUV, engine: '4.0 V8 biturbo', power: 557, seats: 4, sound: { fam: 's63', rate: 0.88, gain: 0.9 } }),
+  X('estate', 'Mercedes-Benz', 'C-Class Estate', 'sedan', 4.75, 1.82, 1.46, ['Selenite_Gray_Metallic'], {},
+    { body: WAGON, engine: '2.0 R4 turbo', power: 258, seats: 5, sound: { fam: 'r4', rate: 1.08, gain: 0.75 } }),
+  X('e9', 'BMW', '3.0 CS', 'classic', 4.66, 1.68, 1.37, ['CarPaint_CSL_Base'], {},
+    { body: COUPE, engine: '3.0 R6', power: 180, seats: 4, colors: DC_CLASSIC, sound: { fam: 'i6', rate: 1.12, gain: 0.8, lp: 6000 } }),
+  X('moto', 'Harley-Davidson', 'Breakout', 'classic', 2.35, 0.9, 1.1, [], { flip: true },
+    { body: MOTO, engine: '1.9 V-twin', power: 94, seats: 2, colors: [C('#0c0c0e', 'Qora', 'Чёрный')], sound: { fam: 'vtwin', rate: 1, gain: 1 } }),
 ];
 export const BASES = [...CARS, ...EXTRA];
 
-// Массовка: ещё по машине, как стоят в зале на фото (model — id из CARS или EXTRA).
-// Без метки и карточки, но со столкновением; пока грузится модель — простая машина из кода.
-// Размеры L/W/H можно переопределить. Каждая стоит видеокарте заметно (число материалов в модели) — моделей
-// из EXTRA собираются в tools/models.mjs с урезанными материалами и треугольниками.
-// color — номер цвета (в CARS — из colors машины, в EXTRA — из DC); heavy — на телефоне не ставить.
+// Накрытая машина «скоро в салоне»: у роллетных ворот, между белым RAM и белой BMW 5 (как на видео).
+export const TEASER = { pos: [19, -20.9], heading: 0.05 };
+
+// Остальные машины зала: ещё по машине, как стоят на видео и фото (model — id из CARS или EXTRA). У каждой есть метка,
+// карточка и столкновение; пока грузится модель — простая машина из кода. Они идут в списке и по кнопке «Дальше» после
+// восьми главных, в порядке обхода зала от VIP: классика и VIP → окна у ёлки → ряд за ним → следующий ряд → ряд у окон
+// и остров → ряд перед кабинетами Sales Manager.
+// color — номер цвета в палитре модели; L/W/H — переопределить размеры; card — переопределить данные карточки
+// (марка, модель, кузов, двигатель, мощность, места, звук), если на видео другая машина, чем модель 3D; heavy — на телефоне не ставить.
+// Положения — от руки по видео и сглажены tools/layout-optimize.mjs (без пересечений).
 export const DECOR = [
-  { model: 'g63', pos: [6.6, -20.4], heading: -0.38, color: 0 }, // второй G-класс справа от Maybach (фото 16–19)
-  { model: 'corniche', pos: [17.0, -26.0], heading: -1.5, color: 4 }, // чёрный Rolls-Royce за Corniche (фото 20–21)
-  // ряд у окон (фото 7, 8, 11, 12, 14), от входа на запад
-  { model: 'sclass', pos: [-3.61, -5.42], heading: 3.28, color: 0 },
-  { model: 'bz4x', pos: [-6.37, -5.87], heading: 3.38, color: 1 },
-  { model: 'camry', pos: [-8.76, -4.59], heading: 3.28, color: 0 },
-  { model: 'lexus', pos: [-11.4, -5.71], heading: 3.32, color: 0 },
-  { model: 'camry', pos: [-13.67, -4.93], heading: 3.31, color: 1, L: 4.63, W: 1.78 }, // белый Corolla
-  { model: 'sclass', pos: [-16.5, -4.94], heading: 3.5, color: 2 },
-  { model: 'm8', pos: [-19.59, -5.8], heading: 3.26, color: 4 },
-  { model: 'defender', pos: [-22.09, -5.35], heading: 3.27, color: 6 },
-  // середина зала у VIP (фото 13, 15)
-  { model: 'sclass', pos: [-5.47, -10.31], heading: 1.25, color: 0 },
-  { model: 'sclass', pos: [-5.51, -13.23], heading: 1.15, color: 0 },
-  { model: 'gle', pos: [-4.39, -15.44], heading: 1.15, color: 0 },
-  { model: 'defender', pos: [-11.1, -11.28], heading: 1.38, color: 6 },
-  { model: 'estate', pos: [-10.46, -16.22], heading: 1.29, color: 0 },
-  { model: 'gle', pos: [-10.35, -18.73], heading: 1.28, color: 0 },
-  // ряд у кабинетов (фото 5, 6, 9, 10)
-  { model: 'x6', pos: [-16.72, -9.31], heading: 1.26, color: 2 },
-  { model: 'x5', pos: [-16.67, -11.93], heading: 1.26, color: 3 },
-  { model: 'defender', pos: [-16.53, -14.6], heading: 1.22, color: 0 },
-  // справа от лаунжа и в уголке классики (фото 2, 3, 19–21)
-  { model: 'x6', pos: [6.19, -13.17], heading: 1.5, color: 0 },
-  { model: 'mgls', pos: [13.2, -23.01], heading: 0.09, color: 0 },
-  { model: 'e9', pos: [21.34, -18.31], heading: 0.21, color: 5 },
-  { model: 'moto', pos: [20.97, -25.83], heading: 0.22, color: 0 },
+  // уголок классики и VIP (западный торец задней стены, слева от входа)
+  { model: 'corniche', pos: [-18.36, -26.13], heading: 1.46, color: 4 }, // чёрный Rolls-Royce за Corniche
+  { model: 'moto', pos: [-22.05, -25.79], heading: -0.2, color: 0 },
+  { model: 'e9', pos: [-21.42, -18.3], heading: -0.18, color: 0 },
+  { model: 'mgls', pos: [-21.42, -12.13], heading: -0.08, color: 0 },
+  { model: 'g63', pos: [-13.79, -23.26], heading: 0.22, color: 0 }, // второй G-класс на красной дорожке
+  { model: 'maybach', pos: [-8.77, -15.5], heading: -1.46, color: 2, twoTone: true }, // бордово-чёрный Maybach у края дорожки
+  // западные окна, у стойки менеджера и ёлки
+  { model: 'gle', pos: [-14.91, -5.69], heading: -3.29, color: 0 },
+  { model: 'bz4x', pos: [-11.75, -5.57], heading: -3.31, color: 1 },
+  { model: 'x5', pos: [-8.61, -5.65], heading: -3.28, color: 1 },
+  // ряд вдоль прохода от VIP к входу, носом к VIP
+  { model: 'x6', pos: [-15.23, -11.5], heading: -1.5, color: 0 },
+  { model: 'gle', pos: [-4.24, -11.65], heading: -1.5, color: 0 },
+  { model: 'g63', pos: [4.39, -11.12], heading: -1.56, color: 0 },
+  { model: 'defender', pos: [7.45, -13.64], heading: -1.55, color: 6 },
+  // чёрные седаны за ними
+  { model: 'x5', pos: [-3.12, -16.47], heading: -1.45, color: 0 },
+  { model: 'estate', pos: [4.18, -15.96], heading: -1.5, color: 0 },
+  { model: 'sclass', pos: [12.89, -15.79], heading: -1.47, color: 0 },
+  { model: 'sclass', pos: [15.5, -13.5], heading: -1.49, color: 0 },
+  // ряд у восточных окон перед островом: M8 в матовом зелёном, тёмно-зелёная BMW (на видео — старая «семёрка»), белый седан
+  { model: 'm8', pos: [5.85, -5.49], heading: -3.22, color: 4 },
+  { model: 'bmw5', pos: [8.8, -5.6], heading: -3.21, color: 5 },
+  // белая Corolla: в 3D — кузов Camry покороче
+  { model: 'camry', pos: [11.61, -5.38], heading: -3.23, color: 1, L: 4.63, W: 1.78, H: 1.43,
+    card: { model: 'Corolla', engine: '1.6 R4', power: 122, sound: { fam: 'r4', rate: 1, gain: 0.65 } } },
+  { model: 'lexus', pos: [3.13, -5.83], heading: -3.25, color: 0 },
+  // ряд перед кабинетами Sales Manager, носом в зал
+  { model: 'x5', pos: [12.95, -20.82], heading: 0.01, color: 2 },
+  { model: 'x6', pos: [5.58, -20.98], heading: 0.02, color: 3 },
+  { model: 'x5', pos: [1.81, -21], heading: -0.03, color: 0 },
 ];
+
+// Записи для звука (всё — CC0, Freesound): название, автор, номер записи. Показываются в «О концепте».
+export const SOUND_CREDITS = [
+  { id: 873856, title: '1978 Cadillac Eldorado Biarritz – Engine Start, Exhaust Idle, Revving and Shutdown', author: 'inspire153' },
+  { id: 555319, title: 'VEHCar_Hyundai IX53 Start Stop Engine Run', author: 'ladako' },
+  { id: 869327, title: 'Harley Davidson RoadKing MCJ aftermarket pipes', author: 'valeriocn' },
+  { id: 505321, title: 'S63 AMG V8 Engine Revs', author: 'marcelweiss' },
+  { id: 484191, title: 'V12 Engine - Short Rev', author: 'Janosch-JR' },
+  { id: 466715, title: 'Inline Six', author: 'dudebrobrodude' },
+  { id: 256904, title: 'Walking on Tile with Shoes', author: 'PandaKub' },
+].map((c) => ({ ...c, url: `https://freesound.org/s/${c.id}/`, license: 'CC0' }));
 
 export const I18N = {
   uz: {
@@ -286,11 +338,14 @@ export const I18N = {
     teaser: 'Yangi avtomobil — tez orada',
     models: '3D-modellar yuklanmoqda',
     creditsTitle: '3D-modellar mualliflari',
+    soundCreditsTitle: 'Ovoz yozuvlari (Freesound)',
+    soundNote: 'Dvigatel ovozi — oʻxshash turdagi motorning haqiqiy yozuvi, aynan shu avtomobilniki emas.',
     aboutTitle: '3D-salon konsepti',
     aboutText:
       'Bu — Abozor Premium avtosaloni uchun 3D-sayt konsepti. Mijoz salonni telefon yoki kompyuterdan aylanib chiqadi, avtomobilni yaqindan koʻradi, rangini tanlaydi va menejerga yozadi. Avtomobillar roʻyxati va maʼlumotlar namunaviy: haqiqiy roʻyxat, narxlar va kontaktlar keyin qoʻshiladi.',
     close: 'Yopish',
     list: 'Salondagi avtomobillar',
+    alsoInHall: 'Salondagi boshqa avtomobillar',
     fullscreen: 'Toʻliq ekran',
   },
   ru: {
@@ -345,11 +400,14 @@ export const I18N = {
     teaser: 'Новый автомобиль — скоро',
     models: 'Загружаются 3D-модели',
     creditsTitle: 'Авторы 3D-моделей',
+    soundCreditsTitle: 'Записи звука (Freesound)',
+    soundNote: 'Звук двигателя — настоящая запись мотора похожего типа, а не именно этой машины.',
     aboutTitle: 'Концепт 3D-салона',
     aboutText:
       'Это концепт 3D-сайта для автосалона Abozor Premium. Клиент гуляет по залу с телефона или компьютера, рассматривает машину вблизи, выбирает цвет и пишет менеджеру. Список машин и данные примерные: настоящий список, цены и контакты добавятся позже.',
     close: 'Закрыть',
     list: 'Автомобили в зале',
+    alsoInHall: 'Ещё в зале',
     fullscreen: 'Полный экран',
   },
 };

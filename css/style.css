@@ -91,6 +91,13 @@ svg { display: block; }
 .hs.target { background: #fff; }
 .hs.target .hs-hint { display: inline-block; }
 .hs.target .dot { animation: pulse 1.4s infinite; }
+/* остальные машины зала: маленькая точка без плашки, плашка с названием — только у той, что ближе всего по взгляду */
+.hs-decor { padding: 5px; background: none; box-shadow: none; gap: 8px; }
+.hs-decor .hs-name { display: none; }
+.hs-decor .dot { width: 8px; height: 8px; background: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.28), 0 2px 10px rgba(0, 0, 0, 0.5); }
+.hs-decor.target { padding: 6px 12px 6px 8px; background: #fff; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35); }
+.hs-decor.target .hs-name { display: inline; }
+.hs-decor.target .dot { background: var(--red); box-shadow: 0 0 0 4px rgba(198, 40, 57, 0.25); }
 .hs-teaser .dot { background: #8b8f96; box-shadow: 0 0 0 4px rgba(139, 143, 150, 0.25); }
 .hs-desk .dot { background: #fff; box-shadow: 0 0 0 4px rgba(198, 40, 57, 0.5); outline: 2px solid var(--red); }
 @keyframes pulse { 50% { box-shadow: 0 0 0 8px rgba(198, 40, 57, 0.05); } }
@@ -160,7 +167,10 @@ body.inside:has(.card.show) .hint { opacity: 0; }
 .drawer .n { grid-row: span 2; width: 28px; height: 28px; border-radius: 8px; background: rgba(255, 255, 255, 0.08); display: grid; place-items: center; font-size: 13px; font-weight: 700; }
 .drawer .nm { font-size: 14px; }
 .drawer .nm b { font-weight: 700; }
-.drawer .bd { font-size: 11.5px; color: var(--mute); }
+.drawer .bd { font-size: 11.5px; color: var(--mute); display: flex; align-items: center; gap: 6px; }
+.drawer .cdot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.35); flex: none; }
+.drawer li.sep { padding: 14px 10px 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--mute); }
+.drawer li button.on { background: rgba(255, 255, 255, 0.09); }
 
 /* ---------- Модальное окно ---------- */
 .modal { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 20px; background: rgba(6, 7, 9, 0.6); opacity: 0; pointer-events: none; transition: opacity 0.25s; }
@@ -241,6 +251,8 @@ body:not(.inside) .minimap { display: none; }
 .mm-car.car rect:first-child { fill: var(--red); }
 .mm-car.car { cursor: pointer; }
 .mm-car.car:hover rect:first-child, .mm-car.car.on rect:first-child { fill: var(--red-hi); stroke: #fff; stroke-width: 0.3; }
+.mm-car.decor[data-car] { cursor: pointer; }
+.mm-car.decor[data-car]:hover rect:first-child, .mm-car.decor.on rect:first-child { fill: var(--red-hi); stroke: #fff; stroke-width: 0.3; }
 .mm-car.teaser rect:first-child { fill: #3d4046; stroke: rgba(255, 255, 255, 0.4); stroke-dasharray: 0.6 0.4; }
 .mm-num { fill: #fff; font: 700 2.1px var(--font); pointer-events: none; }
 .mm-chip { cursor: pointer; }
