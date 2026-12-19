@@ -4,6 +4,7 @@
 //   Клик по машине — карточка; по подписи зоны — встать в зону и посмотреть на неё; по полу — перейти в эту точку.
 import * as THREE from 'three';
 import { HALL, ZONES } from './showroom.js';
+import { PORTALS } from './layout.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const deg = (r) => (r * 180) / Math.PI;
@@ -18,7 +19,7 @@ function el(name, attrs = {}, parent) {
 
 // cars: [{ root, L, W, idx, num, kind: 'car' | 'decor' | 'teaser', podium }] — idx есть у всех машин с карточкой (по нажатию
 // она откроется), num — цифра на схеме — только у главных восьми.
-export function initMinimap({ root, getLang, cars, colliders, podium, camera, controls, onCar, onZone, onPoint }) {
+export function initMinimap({ root, getLang, cars, colliders, podium, camera, controls, onCar, onZone, onPoint, onPortal }) {
   const pad = 0.8;
   const W = HALL.maxX - HALL.minX, D = HALL.maxZ - HALL.minZ;
   const svg = el('svg', { viewBox: `${HALL.minX - pad} ${HALL.minZ - pad} ${W + pad * 2} ${D + pad * 2}`, role: 'img' });
@@ -33,6 +34,12 @@ export function initMinimap({ root, getLang, cars, colliders, podium, camera, co
   const door = 1.9;
   el('path', { class: 'mm-glass', d: `M${HALL.minX} 0H${-door}M${door} 0H${HALL.maxX}` }, svg);
   el('path', { class: 'mm-door', d: `M${-door} 0H${door}` }, svg);
+
+  // Ворота и дверь в восточной стене: нажатие ведёт в Toyota Service или Toyota Salon.
+  for (const p of PORTALS) {
+    const r = el('rect', { class: 'mm-portal', x: HALL.maxX - 0.9, y: p.z0, width: 1.7, height: p.z1 - p.z0, rx: 0.3, 'data-portal': p.id }, svg);
+    el('title', {}, r).textContent = p.title;
+  }
 
   // Мебель, колонны, подиум — всё, что в colliders помечено kind.
   for (const c of colliders) {
@@ -118,6 +125,8 @@ export function initMinimap({ root, getLang, cars, colliders, podium, camera, co
     if (car) return onCar(+car.dataset.car);
     const chip = e.target.closest('[data-zone]');
     if (chip) return onZone(chip.dataset.zone);
+    const gate = e.target.closest('[data-portal]');
+    if (gate) return onPortal?.(gate.dataset.portal);
     const pt = svg.createSVGPoint();
     pt.x = e.clientX;
     pt.y = e.clientY;

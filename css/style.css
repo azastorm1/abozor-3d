@@ -294,6 +294,11 @@ body.touring.inside .card { bottom: max(66px, env(safe-area-inset-bottom)); }
 /* Затемнение перед мгновенным переходом камеры */
 .fade { position: fixed; inset: 0; z-index: 6; background: #0b0c0e; opacity: 0; pointer-events: none; transition: opacity 0.22s; }
 .fade.on { opacity: 1; }
+/* Помещения Toyota за дверью: кнопка возврата, схема зала там не нужна */
+.back-hall { position: fixed; z-index: 4; top: calc(66px + env(safe-area-inset-top, 0px)); left: 16px; display: none; }
+body.annex .back-hall { display: inline-flex; }
+body.annex .minimap, body.annex #tool-map { display: none; }
+.mm-portal { fill: #e0a526; cursor: pointer; }
 
 /* ---------- Мобильная вёрстка ---------- */
 @media (max-width: 720px) {
