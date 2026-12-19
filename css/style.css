@@ -165,7 +165,7 @@ body.inside:has(.card.show) .hint { opacity: 0; }
 /* ---------- Модальное окно ---------- */
 .modal { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 20px; background: rgba(6, 7, 9, 0.6); opacity: 0; pointer-events: none; transition: opacity 0.25s; }
 .modal.show { opacity: 1; pointer-events: auto; }
-.modal-box { position: relative; width: min(440px, 100%); padding: 28px; border-radius: 20px; background: #16171a; border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5); }
+.modal-box { position: relative; width: min(440px, 100%); max-height: calc(100dvh - 40px); overflow-y: auto; overscroll-behavior: contain; padding: 28px; border-radius: 20px; background: #16171a; border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5); }
 .modal-close { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.07); font-size: 20px; line-height: 1; }
 .modal-logo svg { width: 44px; height: auto; margin-bottom: 14px; }
 .modal h3 { margin: 0 0 8px; font-size: 22px; font-weight: 800; }

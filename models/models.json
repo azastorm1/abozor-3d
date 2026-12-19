@@ -70,5 +70,122 @@
     "title": "Rolls-Royce Silver Shadow 1965 1980",
     "author": "ig.ghazigfx",
     "license": "CC Attribution"
+  },
+  {
+    "id": "sclass",
+    "file": "models/sclass.glb",
+    "lo": "models/sclass.lo.glb",
+    "url": "https://sketchfab.com/3d-models/mercedes-benz-s500-4matic-969e28b8ee0847e887f7bc0bf396fe84",
+    "title": "Mercedes Benz S500 4MATIC",
+    "author": "Cxyber",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "lexus",
+    "file": "models/lexus.glb",
+    "lo": "models/lexus.lo.glb",
+    "url": "https://sketchfab.com/3d-models/lexus-es-hybrid-b4edfa2fd5cc48ada679352215e0105e",
+    "title": "Lexus ES Hybrid",
+    "author": "Mona x Supercars",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "camry",
+    "file": "models/camry.glb",
+    "lo": "models/camry.lo.glb",
+    "url": "https://sketchfab.com/3d-models/toyota-camry-2020-236a5a6e2fa6420fbdf641f4800cd544",
+    "title": "Toyota Camry 2020",
+    "author": "ItsDiyor",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "m8",
+    "file": "models/m8.glb",
+    "lo": "models/m8.lo.glb",
+    "url": "https://sketchfab.com/3d-models/bmw-m8-gran-coupe-competition-free-c1898153d7c9492a996489e5165f5c57",
+    "title": "bmw m8 gran coupe Competition [FREE]",
+    "author": "UralStrong_lybnineg",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "bz4x",
+    "file": "models/bz4x.glb",
+    "lo": "models/bz4x.lo.glb",
+    "url": "https://sketchfab.com/3d-models/2023-toyota-b-z4x-7afd5e37d3f749cfb51e71584ec63541",
+    "title": "2023 Toyota B Z4X",
+    "author": "007",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "x5",
+    "file": "models/x5.glb",
+    "lo": "models/x5.lo.glb",
+    "url": "https://sketchfab.com/3d-models/2019-bmw-x5-x-drive30d-421e392e1ad649c088aee958408c3cd7",
+    "title": "2019 BMW X5 X Drive30d",
+    "author": "007",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "x6",
+    "file": "models/x6.glb",
+    "lo": "models/x6.lo.glb",
+    "url": "https://sketchfab.com/3d-models/2020-bmw-x6-8f06ea5895cf4aefab7d0f1492ad1192",
+    "title": "2020 BMW X6",
+    "author": "tonielpro520",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "defender",
+    "file": "models/defender.glb",
+    "lo": "models/defender.lo.glb",
+    "url": "https://sketchfab.com/3d-models/2021-land-rover-defender-110-26f042fcf1594890a529bfb41f0fae0d",
+    "title": "2021 Land Rover Defender 110",
+    "author": "David_Holiday",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "gle",
+    "file": "models/gle.glb",
+    "lo": "models/gle.lo.glb",
+    "url": "https://sketchfab.com/3d-models/2020-mercedes-benz-gls-580-c6ecabd605d143b1991792ec0ea385ac",
+    "title": "2020 Mercedes Benz GLS 580",
+    "author": "LDawesome",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "mgls",
+    "file": "models/mgls.glb",
+    "lo": "models/mgls.lo.glb",
+    "url": "https://sketchfab.com/3d-models/mersedes-benz-maybach-gls-600-34c4687ba8204efaa7551afea9f5689f",
+    "title": "Mersedes- Benz Maybach GLS 600",
+    "author": "Black Snow",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "estate",
+    "file": "models/estate.glb",
+    "lo": "models/estate.lo.glb",
+    "url": "https://sketchfab.com/3d-models/2022-mercedes-benz-c-class-estate-c155d348b23146f99dca662753c21c67",
+    "title": "2022 Mercedes-Benz C-Class Estate",
+    "author": "tonielpro520",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "e9",
+    "file": "models/e9.glb",
+    "lo": "models/e9.lo.glb",
+    "url": "https://sketchfab.com/3d-models/1973-bmw-30-csl-rhd-e9-a9c4a538ce8941ce8efc68ade66eb6e2",
+    "title": "1973 BMW 3.0 CSL RHD (E9)",
+    "author": "007",
+    "license": "CC Attribution"
+  },
+  {
+    "id": "moto",
+    "file": "models/moto.glb",
+    "lo": "models/moto.lo.glb",
+    "url": "https://sketchfab.com/3d-models/harley-davidson-breakout-7d446ec9135c4e35892714d117b37268",
+    "title": "Harley Davidson Breakout",
+    "author": "FWSean",
+    "license": "CC Attribution"
   }
 ]

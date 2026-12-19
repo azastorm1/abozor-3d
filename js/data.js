@@ -51,8 +51,8 @@ export const CARS = [
     pos: [-16.4, -17.5], heading: 1.1,
     shape: { hoodY: 1.06, beltY: 1.17, deckY: 1.17 },
     colors: [
-      C('#4d5157', 'Dravit kulrang', 'Дравит серый', { metal: true }),
       C('#0c0c0e', 'Qora safir', 'Чёрный сапфир'),
+      C('#4d5157', 'Dravit kulrang', 'Дравит серый', { metal: true }),
       C('#ecebe7', 'Oq', 'Белый'),
       C('#1e3a5f', 'Tanzanit koʻk', 'Танзанит синий'),
       C('#a6a9ad', 'Kumush', 'Серебристый', { metal: true }),
@@ -168,14 +168,69 @@ export const CARS = [
   },
 ];
 
-// Машины для «массовки»: в зале по фото стоит несколько машин одной модели, поэтому те же модели
-// ставятся ещё раз (геометрия общая, лишней загрузки нет). Без карточки и без метки.
-// Каждая такая машина стоит видеокарте около 1 мс на кадр — не добавляйте их десятками.
-// color — номер цвета из colors этой модели; heavy — на телефоне не ставить (тяжёлая модель).
+// Машины без карточки: стоят в зале так же, как на фото, но страницы с характеристиками у них нет
+// (список и данные дилера пока неизвестны). Для каждой — модель из models/, размеры и настройка кузова.
+// Цвет берётся из DC по номеру в DECOR. Размеры — по каталогу модели; у машин на фото модель/год — предположение.
+const DC = [
+  C('#0c0c0e', 'Qora', 'Чёрный'),
+  C('#ecebe7', 'Oq', 'Белый'),
+  C('#5d6167', 'Kulrang metallik', 'Серый металлик', { metal: true }),
+  C('#a6a9ad', 'Kumush', 'Серебристый', { metal: true }),
+  C('#3f4440', 'Matoviy kulrang', 'Матовый серо-зелёный', { matte: true }),
+  C('#1f3a2e', 'Yashil', 'Зелёный'),
+  C('#2c2e31', 'Matoviy grafit', 'Матовый графит', { matte: true }),
+];
+const X = (id, brand, model, type, L, W, H, paint, extra = {}) => ({ id, brand, model, type, style: 'generic', L, W, H, glb: { paint, ...extra }, colors: DC });
+export const EXTRA = [
+  X('sclass', 'Mercedes-Benz', 'S 500', 'sedan', 5.18, 1.95, 1.51, ['bodychromeremappaint'], { flip: true }),
+  X('lexus', 'Lexus', 'ES 300h', 'sedan', 4.98, 1.87, 1.45, ['^Meshpart1Mtl$']),
+  X('camry', 'Toyota', 'Camry', 'sedan', 4.88, 1.84, 1.45, ['^Paint_Color$']),
+  X('m8', 'BMW', 'M8 Gran Coupé', 'sedan', 5.01, 1.93, 1.39, ['^material$']),
+  X('bz4x', 'Toyota', 'bZ4X', 'suv', 4.69, 1.86, 1.65, ['^CarPaint$']),
+  X('x5', 'BMW', 'X5', 'suv', 4.92, 2.0, 1.74, ['^CarPaint$']),
+  X('x6', 'BMW', 'X6', 'suv', 4.94, 2.0, 1.7, ['^Carro_Pintura$']),
+  X('defender', 'Land Rover', 'Defender 110', 'g', 5.02, 1.99, 1.97, ['black_matt$', 'body_2$'], { mats: { '2020red$': { color: '#2b2d30', metalness: 0.85, roughness: 0.3 }, 'rims_bump$': { color: '#2b2d30', metalness: 0.85, roughness: 0.3 } } }),
+  X('gle', 'Mercedes-Benz', 'GLE', 'suv', 5.0, 2.0, 1.78, ['^Polar_White$']),
+  X('mgls', 'Mercedes-Maybach', 'GLS 600', 'suv', 5.21, 2.03, 1.84, ['gls_paint\\.021']),
+  X('estate', 'Mercedes-Benz', 'C-Class Estate', 'sedan', 4.75, 1.82, 1.46, ['Selenite_Gray_Metallic']),
+  X('e9', 'BMW', '3.0 CS', 'classic', 4.66, 1.68, 1.37, ['CarPaint_CSL_Base']),
+  X('moto', 'Cruiser', 'Motorcycle', 'classic', 2.35, 0.9, 1.1, [], { flip: true }),
+];
+export const BASES = [...CARS, ...EXTRA];
+
+// Массовка: ещё по машине, как стоят в зале на фото (model — id из CARS или EXTRA).
+// Без метки и карточки, но со столкновением; пока грузится модель — простая машина из кода.
+// Размеры L/W/H можно переопределить. Каждая стоит видеокарте заметно (число материалов в модели) — моделей
+// из EXTRA собираются в tools/models.mjs с урезанными материалами и треугольниками.
+// color — номер цвета (в CARS — из colors машины, в EXTRA — из DC); heavy — на телефоне не ставить.
 export const DECOR = [
   { model: 'g63', pos: [6.6, -20.4], heading: -0.38, color: 0 }, // второй G-класс справа от Maybach (фото 16–19)
-  { model: 'x7', pos: [-16.4, -11.0], heading: 1.1, color: 1, heavy: true }, // чёрный X7 рядом с серым в ряду у кабинетов (фото 6, 9)
   { model: 'corniche', pos: [17.0, -26.0], heading: -1.5, color: 4 }, // чёрный Rolls-Royce за Corniche (фото 20–21)
+  // ряд у окон (фото 7, 8, 11, 12, 14), от входа на запад
+  { model: 'sclass', pos: [-3.61, -5.42], heading: 3.28, color: 0 },
+  { model: 'bz4x', pos: [-6.37, -5.87], heading: 3.38, color: 1 },
+  { model: 'camry', pos: [-8.76, -4.59], heading: 3.28, color: 0 },
+  { model: 'lexus', pos: [-11.4, -5.71], heading: 3.32, color: 0 },
+  { model: 'camry', pos: [-13.67, -4.93], heading: 3.31, color: 1, L: 4.63, W: 1.78 }, // белый Corolla
+  { model: 'sclass', pos: [-16.5, -4.94], heading: 3.5, color: 2 },
+  { model: 'm8', pos: [-19.59, -5.8], heading: 3.26, color: 4 },
+  { model: 'defender', pos: [-22.09, -5.35], heading: 3.27, color: 6 },
+  // середина зала у VIP (фото 13, 15)
+  { model: 'sclass', pos: [-5.47, -10.31], heading: 1.25, color: 0 },
+  { model: 'sclass', pos: [-5.51, -13.23], heading: 1.15, color: 0 },
+  { model: 'gle', pos: [-4.39, -15.44], heading: 1.15, color: 0 },
+  { model: 'defender', pos: [-11.1, -11.28], heading: 1.38, color: 6 },
+  { model: 'estate', pos: [-10.46, -16.22], heading: 1.29, color: 0 },
+  { model: 'gle', pos: [-10.35, -18.73], heading: 1.28, color: 0 },
+  // ряд у кабинетов (фото 5, 6, 9, 10)
+  { model: 'x6', pos: [-16.72, -9.31], heading: 1.26, color: 2 },
+  { model: 'x5', pos: [-16.67, -11.93], heading: 1.26, color: 3 },
+  { model: 'defender', pos: [-16.53, -14.6], heading: 1.22, color: 0 },
+  // справа от лаунжа и в уголке классики (фото 2, 3, 19–21)
+  { model: 'x6', pos: [6.19, -13.17], heading: 1.5, color: 0 },
+  { model: 'mgls', pos: [13.2, -23.01], heading: 0.09, color: 0 },
+  { model: 'e9', pos: [21.34, -18.31], heading: 0.21, color: 5 },
+  { model: 'moto', pos: [20.97, -25.83], heading: 0.22, color: 0 },
 ];
 
 export const I18N = {

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CARS, DECOR, CONTACT, I18N } from './data.js';
+import { CARS, BASES, DECOR, CONTACT, I18N } from './data.js';
 import { buildShowroom, buildInteriorEnv, buildSkyEnv, HALL, ZONES } from './showroom.js';
 import { buildCar, setCarColor, setupTwoTone } from './cars.js';
 import { WalkControls } from './controls.js';
@@ -141,9 +141,9 @@ async function init() {
   // Машины-«массовка»: ещё по одной машине тех же моделей, как стоят в зале на фото.
   // Без метки и карточки, но со столкновением; пока грузится модель — простая машина из кода.
   for (const d of DECOR) {
-    const base = CARS.find((c) => c.id === d.model);
+    const base = BASES.find((c) => c.id === d.model);
     if (!base || (d.heavy && (mobile || lowQuality))) continue;
-    const spec = { ...base, twoTone: 0, colors: [base.colors[d.color ?? 0]] };
+    const spec = { ...base, ...(d.L && { L: d.L }), ...(d.W && { W: d.W }), ...(d.H && { H: d.H }), twoTone: 0, colors: [base.colors[d.color ?? 0]] };
     const car = buildCar(spec);
     car.position.set(d.pos[0], 0, d.pos[1]);
     car.rotation.y = d.heading - Math.PI / 2;
@@ -318,13 +318,18 @@ async function loadModels() {
     }),
   );
   // Массовка в зале и машины на парковке — копии тех же моделей (геометрия общая, лишнего трафика нет).
-  for (const p of [...decorObjs, ...parkedObjs]) {
-    const car = CARS.find((c) => c.id === p.model);
+  const rest = [...decorObjs, ...parkedObjs];
+  // файлы массовки качаем одновременно (каждая модель — один раз, копии берут её из кэша)
+  await Promise.all([...new Set(rest.map((p) => p.model))].filter((id) => byId.has(id)).map((id) => loadGLB(file(byId.get(id))).catch(() => {})));
+  for (const p of rest) {
+    const car = BASES.find((c) => c.id === p.model);
     if (!car || !byId.has(p.model)) continue;
     try {
       const src = await loadGLB(file(byId.get(p.model)));
       const spec = { ...car, L: p.spec.L, W: p.spec.W, twoTone: 0, colors: p.spec.colors };
       swapIn(p.root, buildModelCar(src, spec, p.sky ? { envMap: skyEnvMap } : {}));
+      renderer.compile(p.root, camera);
+      await new Promise((r) => setTimeout(r, 0)); // между машинами отдаём кадр, чтобы прогулка не дёргалась
     } catch {}
   }
 }
