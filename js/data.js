@@ -31,7 +31,7 @@ export const CARS = [
     L: 5.92, W: 2.08, H: 1.97, engine: '3.0 R6 Hurricane', power: 420, seats: 5, body: { uz: 'Pikap', ru: 'Пикап' },
     // Звук двигателя: fam — семейство записи (v8c, r4, vtwin, s63, v12, i6), rate — высота тона, gain — громкость, lp — срез верха, Гц
     sound: { fam: 'i6', rate: 0.88, gain: 1 },
-    pos: [22, -21.0], heading: -0.1,
+    pos: [36.4, -21.0], heading: -0.1,
     colors: [
       C('#eeeeea', 'Oq', 'Белый'),
       C('#0c0c0e', 'Qora', 'Чёрный'),
@@ -47,7 +47,7 @@ export const CARS = [
     L: 5.18, W: 2.0, H: 1.83, engine: '3.0 R6 turbo', power: 381, seats: 7, body: SUV,
     // Звук двигателя: fam — семейство записи (v8c, r4, vtwin, s63, v12, i6), rate — высота тона, gain — громкость, lp — срез верха, Гц
     sound: { fam: 'i6', rate: 0.95, gain: 0.85 },
-    pos: [9.2, -21.0], heading: 0,
+    pos: [9.5, -21.0], heading: 0,
     shape: { hoodY: 1.06, beltY: 1.17, deckY: 1.17 },
     colors: [
       C('#0c0c0e', 'Qora safir', 'Чёрный сапфир'),
@@ -64,7 +64,7 @@ export const CARS = [
     L: 5.06, W: 1.9, H: 1.52, engine: '2.0 R4 turbo', power: 208, seats: 5, body: SEDAN,
     // Звук двигателя: fam — семейство записи (v8c, r4, vtwin, s63, v12, i6), rate — высота тона, gain — громкость, lp — срез верха, Гц
     sound: { fam: 'r4', rate: 1, gain: 0.8 },
-    pos: [16, -20.6], heading: 0.1,
+    pos: [30.4, -20.6], heading: 0.1,
     shape: { fo: 0.88, ro: 1.05, cowl: 1.66, aTop: 2.32, cTop: 1.22, cabRear: 0.74, hoodY: 0.8, noseY: 0.54 },
     colors: [
       C('#eeeeea', 'Alpin oq', 'Альпийский белый'),
@@ -230,7 +230,7 @@ export const EXTRA = [
 export const BASES = [...CARS, ...EXTRA];
 
 // Накрытая машина «скоро в салоне»: у роллетных ворот, между белым RAM и белой BMW 5 (как на видео).
-export const TEASER = { pos: [19, -20.9], heading: 0.05 };
+export const TEASER = { pos: [33.4, -20.9], heading: 0.05 };
 
 // Остальные машины зала: ещё по машине, как стоят на видео и фото (model — id из CARS или EXTRA). У каждой есть метка,
 // карточка и столкновение; пока грузится модель — простая машина из кода. Они идут в списке и по кнопке «Дальше» после
@@ -241,37 +241,43 @@ export const TEASER = { pos: [19, -20.9], heading: 0.05 };
 // Положения — от руки по видео и сглажены tools/layout-optimize.mjs (без пересечений).
 export const DECOR = [
   // уголок классики и VIP (западный торец задней стены, слева от входа)
-  { model: 'corniche', pos: [-18.36, -26.13], heading: 1.46, color: 4 }, // чёрный Rolls-Royce за Corniche
-  { model: 'moto', pos: [-22.05, -25.79], heading: -0.2, color: 0 },
-  { model: 'e9', pos: [-21.42, -18.3], heading: -0.18, color: 0 },
-  { model: 'mgls', pos: [-21.42, -12.13], heading: -0.08, color: 0 },
-  { model: 'g63', pos: [-13.79, -23.26], heading: 0.22, color: 0 }, // второй G-класс на красной дорожке
-  { model: 'maybach', pos: [-8.77, -15.5], heading: -1.46, color: 2, twoTone: true }, // бордово-чёрный Maybach у края дорожки
-  // западные окна, у стойки менеджера и ёлки
-  { model: 'gle', pos: [-14.91, -5.69], heading: -3.29, color: 0 },
-  { model: 'bz4x', pos: [-11.75, -5.57], heading: -3.31, color: 1 },
-  { model: 'x5', pos: [-8.61, -5.65], heading: -3.28, color: 1 },
-  // ряд вдоль прохода от VIP к входу, носом к VIP
-  { model: 'x6', pos: [-15.23, -11.5], heading: -1.5, color: 0 },
-  { model: 'gle', pos: [-4.24, -11.65], heading: -1.5, color: 0 },
-  { model: 'g63', pos: [4.39, -11.12], heading: -1.56, color: 0 },
-  { model: 'defender', pos: [7.45, -13.64], heading: -1.55, color: 6 },
+  { model: 'corniche', pos: [-18.44, -26.15], heading: 1.48, color: 4 }, // чёрный Rolls-Royce за Corniche
+  { model: 'moto', pos: [-22.16, -25.73], heading: -0.19, color: 0 },
+  { model: 'e9', pos: [-21.49, -18.29], heading: -0.18, color: 0 },
+  { model: 'mgls', pos: [-21.38, -12.16], heading: -0.09, color: 0 },
+  { model: 'g63', pos: [-13.79, -23.32], heading: 0.23, color: 0 }, // второй G-класс на красной дорожке
+  { model: 'maybach', pos: [-8.96, -15.51], heading: -1.45, color: 2, twoTone: true }, // бордово-чёрный Maybach у края дорожки
+  // западные окна
+  { model: 'gle', pos: [-14.83, -5.54], heading: -3.31, color: 0 },
+  { model: 'x5', pos: [-8.52, -5.57], heading: -3.28, color: 1 },
+  // ряд вдоль прохода от VIP к входу и дальше направо, носом к VIP
+  { model: 'x6', pos: [-15.23, -11.43], heading: -1.5, color: 0 },
+  { model: 'gle', pos: [-4.34, -11.74], heading: -1.51, color: 0 },
+  { model: 'g63', pos: [4.29, -11.17], heading: -1.57, color: 0 },
+  { model: 'defender', pos: [7.36, -13.74], heading: -1.55, color: 6 },
+  { model: 'gle', pos: [21.15, -11.26], heading: -1.51, color: 0 },
+  { model: 'x6', pos: [27.31, -11.57], heading: -1.49, color: 3 },
   // чёрные седаны за ними
-  { model: 'x5', pos: [-3.12, -16.47], heading: -1.45, color: 0 },
-  { model: 'estate', pos: [4.18, -15.96], heading: -1.5, color: 0 },
-  { model: 'sclass', pos: [12.89, -15.79], heading: -1.47, color: 0 },
-  { model: 'sclass', pos: [15.5, -13.5], heading: -1.49, color: 0 },
-  // ряд у восточных окон перед островом: M8 в матовом зелёном, тёмно-зелёная BMW (на видео — старая «семёрка»), белый седан
-  { model: 'm8', pos: [5.85, -5.49], heading: -3.22, color: 4 },
-  { model: 'bmw5', pos: [8.8, -5.6], heading: -3.21, color: 5 },
+  { model: 'x5', pos: [-3.15, -16.56], heading: -1.43, color: 0 },
+  { model: 'estate', pos: [4.16, -16.17], heading: -1.49, color: 0 },
+  { model: 'sclass', pos: [12.86, -15.9], heading: -1.46, color: 0 },
+  { model: 'sclass', pos: [15.47, -13.57], heading: -1.48, color: 0 },
+  { model: 'sclass', pos: [20.98, -15.84], heading: -1.51, color: 0 },
+  { model: 'x5', pos: [27.04, -15.68], heading: -1.5, color: 0 },
+  // восточные окна, справа от входа: стойка менеджера и ёлка, потом bZ4X, чёрный седан, матовый M8, тёмно-зелёная BMW
+  // (на видео — старая «семёрка») и белый седан; дальше — лаунж-остров
+  { model: 'bz4x', pos: [12.37, -5.51], heading: -3.33, color: 1 },
+  { model: 'lexus', pos: [15.81, -5.66], heading: -3.26, color: 0 },
+  { model: 'm8', pos: [19.33, -5.34], heading: -3.21, color: 4 },
+  { model: 'bmw5', pos: [22.85, -5.64], heading: -3.22, color: 5 },
   // белая Corolla: в 3D — кузов Camry покороче
-  { model: 'camry', pos: [11.61, -5.38], heading: -3.23, color: 1, L: 4.63, W: 1.78, H: 1.43,
+  { model: 'camry', pos: [26.15, -5.3], heading: -3.23, color: 1, L: 4.63, W: 1.78, H: 1.43,
     card: { model: 'Corolla', engine: '1.6 R4', power: 122, sound: { fam: 'r4', rate: 1, gain: 0.65 } } },
-  { model: 'lexus', pos: [3.13, -5.83], heading: -3.25, color: 0 },
   // ряд перед кабинетами Sales Manager, носом в зал
-  { model: 'x5', pos: [12.95, -20.82], heading: 0.01, color: 2 },
-  { model: 'x6', pos: [5.58, -20.98], heading: 0.02, color: 3 },
-  { model: 'x5', pos: [1.81, -21], heading: -0.03, color: 0 },
+  { model: 'x5', pos: [3.75, -20.99], heading: 0.03, color: 2 },
+  { model: 'x6', pos: [15.57, -20.78], heading: 0.02, color: 3 },
+  { model: 'x5', pos: [20.89, -20.92], heading: -0.04, color: 0 },
+  { model: 'x7', pos: [26.82, -20.9], heading: 0, color: 4 },
 ];
 
 // Записи для звука (всё — CC0, Freesound): название, автор, номер записи. Показываются в «О концепте».

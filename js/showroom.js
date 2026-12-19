@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import * as T from './textures.js';
-import { ZONES, VIP, OFFICE_ROOMS, OFFICE_DEPTH, SHUTTER, ISLAND, DESK, TREE, FURNITURE } from './layout.js';
+import { HALL, COLUMNS, ZONES, VIP, OFFICE_ROOMS, OFFICE_DEPTH, SHUTTER, ISLAND, DESK, TREE, FURNITURE } from './layout.js';
 
-export const HALL = { minX: -24, maxX: 24, minZ: -28, maxZ: 0, H: 6 };
+export { HALL };
 
 export { ZONES };
 
@@ -109,7 +109,7 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   const solid = (cx, cz, hx, hz, rot = 0, extra = {}) => colliders.push({ type: 'box', x: cx, z: cz, hx, hz, rot, ...extra });
 
   const { minX, maxX, minZ, maxZ, H } = HALL;
-  const W = maxX - minX, D = maxZ - minZ, cz = (minZ + maxZ) / 2;
+  const W = maxX - minX, D = maxZ - minZ, cz = (minZ + maxZ) / 2, cx = (minX + maxX) / 2; // зал не симметричен: справа от входа длиннее
 
   // ---------- Пол зала: полированный бетон с размытым отражением ----------
   const rw = Math.round(Math.min(window.innerWidth * Math.min(devicePixelRatio, 1.5), mobile ? 900 : 1600) * 0.6);
@@ -119,25 +119,25 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   });
   floor.material.uniforms.tMap.value = T.concreteTexture();
   floor.rotation.x = -Math.PI / 2;
-  floor.position.set(0, 0, cz);
+  floor.position.set(cx, 0, cz);
   group.add(floor);
 
   // ---------- Стены, потолок, балки ----------
-  planeAt(W, H, mat.wall, 0, H / 2, minZ, 0, 0);
+  planeAt(W, H, mat.wall, cx, H / 2, minZ, 0, 0);
   planeAt(D, H, mat.wall, minX, H / 2, cz, 0, Math.PI / 2);
   planeAt(D, H, mat.wall, maxX, H / 2, cz, 0, -Math.PI / 2);
-  planeAt(W, D, mat.ceiling, 0, H, cz, Math.PI / 2, 0);
-  for (let x = -16; x <= 16; x += 8) box(0.3, 0.45, D, mat.beam, x, H - 0.23, cz);
-  box(W, 0.45, 0.3, mat.beam, 0, H - 0.23, -14);
+  planeAt(W, D, mat.ceiling, cx, H, cz, Math.PI / 2, 0);
+  for (const x of COLUMNS) box(0.3, 0.45, D, mat.beam, x, H - 0.23, cz);
+  box(W, 0.45, 0.3, mat.beam, cx, H - 0.23, -14);
 
   // LED-линии на потолке (как на фото: диагональные полосы рядами)
   const ledGeo = new THREE.BoxGeometry(0.07, 0.03, 1.6);
   const spots = [];
   for (let z = -26.5; z <= -1.2; z += 2.1) {
     const row = Math.round((z + 26.5) / 2.1);
-    for (let x = -22.5; x <= 22.5; x += 2.6) {
+    for (let x = -22.5; x <= maxX - 1.5; x += 2.6) {
       const xx = x + (row % 2) * 1.3;
-      if (xx > 22.8) continue;
+      if (xx > maxX - 1.2) continue;
       if (Math.abs(xx - VIP.x) < VIP.w / 2 + 0.5 && z < -14.6) continue; // над VIP — натяжной потолок
       if (Math.abs(xx - VIP.x) < 2.6 && z < -10) continue; // шевроны перед VIP
       if (xx < -15.8 && z < -16.2) continue; // уголок классики
@@ -155,7 +155,7 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
 
   // Белые светящиеся панели на потолке зала
   const cloud = new THREE.MeshBasicMaterial({ map: T.cloudTexture(), color: 0xdedede });
-  for (const [x, z] of [[-14, -6], [14, -6]]) {
+  for (const [x, z] of [[-14, -6], [14, -6], [30, -6]]) {
     planeAt(8, 4.6, cloud, x, H - 0.12, z, Math.PI / 2, 0);
     box(8.3, 0.12, 4.9, mat.frame, x, H - 0.1, z);
   }
@@ -178,7 +178,7 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   }
   mirrorX((s) => box(0.12, doorH, 0.2, mat.frame, s * doorHalf, doorH / 2, 0.04));
   box(doorHalf * 2 + 0.2, 0.14, 0.2, mat.frame, 0, doorH, 0.04);
-  for (const x of [-16, -8, 8, 16]) {
+  for (const x of COLUMNS) {
     box(0.6, H, 0.6, mat.column, x, H / 2, -0.7);
     solid(x, -0.7, 0.3, 0.3, 0, { h: H, kind: 'column' });
   }
@@ -344,12 +344,12 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   planeAt(8, 11.6, cloud, -20, H - 0.02, minZ + 5.8, Math.PI / 2, 0);
 
   // ---------- Снаружи: оболочка здания, вывеска, портал ----------
-  box(W + 0.8, 0.9, 0.36, mat.band, 0, H + 0.45, 0.17);
-  box(W + 0.8, 2.3, 0.5, mat.cladding, 0, H + 0.9 + 1.15, 0.24);
-  box(W + 0.8, 0.3, D + 0.8, mat.roof, 0, H + 3.2, cz);
+  box(W + 0.8, 0.9, 0.36, mat.band, cx, H + 0.45, 0.17);
+  box(W + 0.8, 2.3, 0.5, mat.cladding, cx, H + 0.9 + 1.15, 0.24);
+  box(W + 0.8, 0.3, D + 0.8, mat.roof, cx, H + 3.2, cz);
   box(0.4, H + 3.2, D + 0.4, mat.cladding, minX - 0.2, (H + 3.2) / 2, cz);
   box(0.4, H + 3.2, D + 0.4, mat.cladding, maxX + 0.2, (H + 3.2) / 2, cz);
-  box(W + 0.8, H + 3.2, 0.4, mat.cladding, 0, (H + 3.2) / 2, minZ - 0.2);
+  box(W + 0.8, H + 3.2, 0.4, mat.cladding, cx, (H + 3.2) / 2, minZ - 0.2);
   const sign = T.wordmarkTexture({ size: 260, text: '#f2f2f0' });
   const signH = 2.05;
   const sm = new THREE.MeshBasicMaterial({ map: sign.texture, transparent: true, color: 0xf4f4f4 });
@@ -383,15 +383,15 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   const asphaltMat = new THREE.MeshStandardMaterial({ map: asph, roughness: 0.95 });
   planeAt(400, 300, asphaltMat, 0, -0.04, 159, -Math.PI / 2, 0);
   const line = new THREE.MeshBasicMaterial({ color: 0xd9d9d6 });
-  for (let x = -30; x <= 30; x += 3) {
+  for (let x = -30; x <= 39; x += 3) {
     if (Math.abs(x) < 5) continue;
     planeAt(0.12, 5, line, x, 0.0, 13.5, -Math.PI / 2, 0);
   }
-  planeAt(70, 0.12, line, 0, 0.0, 11, -Math.PI / 2, 0);
+  planeAt(80, 0.12, line, 5, 0.0, 11, -Math.PI / 2, 0);
   box(140, 0.15, 0.3, mat.band, 0, 0.07, 9.0);
   const cypress = std(0x2c4a2e, 0.95);
   const cypressBase = cypress.color.clone();
-  for (const x of [-26, -20, 20, 26, -34, 34]) {
+  for (const x of [-26, -20, 20, 26, -34, 34, 42]) {
     mesh(new THREE.ConeGeometry(0.55, 3.2, 10), cypress, x, 1.7, 9.6);
     mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.3, 6), mat.desk, x, 0.15, 9.6);
   }
@@ -401,7 +401,7 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   const poolMat = additive(0);
   const haloMats = [];
   const lampGlows = [];
-  for (const x of [-30, -14, 14, 30]) {
+  for (const x of [-30, -14, 14, 30, 40]) {
     const lamp = new THREE.Group();
     lamp.position.set(x, 0, 8.4);
     group.add(lamp);
