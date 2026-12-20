@@ -267,15 +267,21 @@ async function init() {
   // AR: кнопка появляется, только если устройство его умеет и модуль загрузился.
   detectAR().then(async (kind) => {
     if (kind) {
-      try { await arLoad(); arKind = kind; } catch (e) { console.warn('AR недоступен:', e); }
+      try {
+        arLib = await arLoad();
+        if (kind === 'quicklook') arFiles = await arLib.loadArIndex();
+        arKind = kind;
+      } catch (e) { console.warn('AR недоступен:', e); }
     }
     if (state === 'card') renderCard();
   });
   $('#ar-ui').addEventListener('click', (e) => {
     const b = e.target.closest('[data-ar]');
     if (!b || !arSession) return;
-    if (b.dataset.ar === 'again') arSession.again();
-    else arSession.exit();
+    const action = b.dataset.ar;
+    if (action === 'again') arSession.again();
+    else if (action === 'exit') arSession.exit();
+    else arSession.zoom({ smaller: -1, full: 0, bigger: 1 }[action]);
   });
   // ?night — открыть сразу вечером (для скриншотов и показа)
   if (new URLSearchParams(location.search).has('night')) setNight(true, true);
@@ -736,20 +742,26 @@ function setMap(on) {
 }
 
 // ---------- AR: «поставить машину у себя во дворе» ----------
-// Android (Chrome с ARCore) — WebXR, iPhone и iPad — Quick Look (файл USDZ). Остальным кнопку не показываем.
-// Модуль ar.js грузится в фоне только на устройствах, где AR есть; на настоящем телефоне он не проверялся (см. README).
+// Android с ARCore — WebXR; iPhone и iPad в Safari — Quick Look (готовые файлы из models/ar/); остальные телефоны —
+// режим камеры (машина поверх изображения). На компьютере кнопки нет. Модуль ar.js грузится в фоне и только там,
+// где AR есть; на настоящих телефонах всё это не проверялось (см. README).
 let arKind = null;
 let arMod = null;
+let arLib = null; // сам модуль: нужен, чтобы поставить ссылку на карточке сразу, без ожидания
+let arFiles = {}; // «модель:длина» → готовый USDZ (models/ar/ar.json)
 let arSession = null;
-const arCache = new Map(); // «машина:цвет» → ссылка на готовый USDZ
+const arCache = new Map(); // «модель:длина:краска» → ссылка на перекрашенный USDZ
 const arLoad = () => (arMod ??= import('./ar.js'));
+const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const hasCamera = () => !!navigator.mediaDevices?.getUserMedia;
 
 async function detectAR() {
   try {
     if (navigator.xr && (await navigator.xr.isSessionSupported('immersive-ar'))) return 'webxr';
   } catch {}
-  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  return ios && document.createElement('a').relList?.supports?.('ar') ? 'quicklook' : null;
+  if (ios && document.createElement('a').relList?.supports?.('ar')) return 'quicklook';
+  // iPhone во встроенном браузере мессенджера: камера может быть закрыта, но кнопка всё равно подскажет про Safari.
+  return touch && (hasCamera() || ios) ? 'camera' : null;
 }
 
 // Машина для AR: файл модели тот же, что в зале (на телефоне — облегчённый), но краска отдельная и одним цветом
@@ -787,54 +799,57 @@ async function startAR(i) {
   chip.disabled = true;
   try {
     const mod = await arLoad();
-    if (arKind === 'webxr') {
-      let resume = () => {}, ended = false;
-      const s = await mod.startWebXR({
-        build: () => buildArCar(i),
-        overlay: $('#ar-ui'),
-        onStart: () => { resume = pauseForAR(); },
-        onEnd: () => { ended = true; arSession = null; resume(); },
-      });
-      if (!ended) arSession = s;
-    } else {
-      await openQuickLook(mod, i, chip);
-    }
+    if (arKind === 'quicklook' && arEntry(i)) await openQuickLook(mod, i, chip);
+    else if (arKind === 'webxr') {
+      try {
+        await runAR(mod.startWebXR, i, 'arHint');
+      } catch (e) {
+        if (!hasCamera()) throw e;
+        console.warn('WebXR не запустился, включаем камеру:', e); // например, не установлен ARCore
+        await runAR(mod.startCamera, i, 'arHintCam');
+      }
+    } else await runAR(mod.startCamera, i, 'arHintCam');
   } catch (e) {
     console.warn('AR:', e);
-    toast(t('arFail'));
+    toast(t(ios && arKind === 'camera' ? 'arSafari' : 'arFail'));
   } finally {
     chip.disabled = false;
-    if (state === 'card') renderCard();
+    // Ссылку AR, по которой уже открывается Quick Look, не пересоздаём — Safari держится за этот элемент.
+    if (state === 'card' && !$('[data-act="ar-link"]', $('#card'))) renderCard();
   }
 }
 
-// iPhone: собираем USDZ из той же машины и открываем ссылкой rel="ar". Готовый файл запоминаем.
+// WebXR и режим камеры: пока они идут, зал стоит на паузе.
+async function runAR(start, i, hint) {
+  let resume = () => {}, ended = false;
+  $('.ar-hint', $('#ar-ui')).textContent = t(hint);
+  const session = await start({
+    build: () => buildArCar(i),
+    overlay: $('#ar-ui'),
+    onStart: () => { resume = pauseForAR(); },
+    onEnd: () => { ended = true; arSession = null; resume(); },
+  });
+  if (!ended) arSession = session;
+}
+
+const arEntry = (i) => arFiles[`${carObjs[i].spec.id}:${carObjs[i].spec.L}`];
+
+// iPhone: ссылка на готовый USDZ. Цвет по умолчанию — сам файл; другой цвет — скачанный и перекрашенный.
+function arUrl(i) {
+  const o = carObjs[i], entry = arEntry(i), color = o.spec.colors[o.colorIndex];
+  if (arLib.isDefaultPaint(entry, color)) return entry.file;
+  return arCache.get(`${entry.file}:${o.colorIndex}:${color.hex}`);
+}
+
 async function openQuickLook(mod, i, chip) {
-  const o = carObjs[i], j = o.colorIndex;
-  const key = `${o.spec.id}:${o.spec.L}:${j}`;
-  let url = arCache.get(key);
-  if (!url) {
-    $('span', chip).textContent = t('arPrep');
-    // Пока собирается файл, зал не рисуем: иначе чтение каждой текстуры из видеокарты ждёт кадр зала,
-    // и сборка вместо секунды тянется десятки секунд (проверено: 27 с против 0,6 с).
-    renderer.setAnimationLoop(null);
-    try {
-      await new Promise((r) => setTimeout(r, 40)); // дать показать подпись до тяжёлой сборки
-      url = (await mod.prepareUSDZ(() => buildArCar(i))).url;
-    } finally {
-      renderer.setAnimationLoop(loop);
-    }
-    arCache.set(key, url);
-  }
-  // Пока собирался файл, посетитель мог перейти к другой машине или цвету — тогда ссылка не нужна.
+  const o = carObjs[i], j = o.colorIndex, color = o.spec.colors[j], entry = arEntry(i);
+  $('span', chip).textContent = t('arPrep');
+  const url = await mod.paintedUSDZ(entry, color);
+  arCache.set(`${entry.file}:${j}:${color.hex}`, url);
+  // Пока скачивался файл, посетитель мог перейти к другой машине или цвету — тогда ничего не открываем.
   if (state !== 'card' || current !== i || o.colorIndex !== j) return;
-  const card = $('#card');
-  card.querySelectorAll('[data-act="ar-link"]').forEach((a) => a.remove());
-  const link = mod.quickLookLink(url, t('arOpen'));
-  link.dataset.act = 'ar-link';
-  chip.after(link);
-  chip.hidden = true;
-  link.click(); // если Safari не принял нажатие не от пальца, ссылка остаётся на карточке — достаточно коснуться её
+  renderCard();
+  $('[data-act="ar-link"]', $('#card'))?.click(); // не открылось само — ссылка уже на карточке, достаточно коснуться
 }
 
 // Звук
@@ -919,6 +934,14 @@ function renderCard() {
   const arChip = $('[data-act="ar"]', card);
   arChip.hidden = !arKind;
   $('span', arChip).textContent = t('ar');
+  // iPhone: если файл нужного цвета уже есть, вместо кнопки сразу настоящая ссылка — Safari открывает её с одного касания.
+  const url = arKind === 'quicklook' && arEntry(current) && arUrl(current);
+  if (url) {
+    const link = arLib.quickLookLink(url, t('ar'));
+    link.dataset.act = 'ar-link';
+    arChip.after(link);
+    arChip.hidden = true;
+  }
 }
 
 // ---------- Окна ----------

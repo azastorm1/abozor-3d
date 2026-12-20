@@ -74,10 +74,17 @@
   <div id="fade" class="fade"></div>
   <!-- Поверх камеры телефона в режиме AR (Android) -->
   <div id="ar-ui" class="ar-ui" hidden>
-    <div class="ar-hint" data-i18n="arHint"></div>
-    <div class="ar-bar">
-      <button class="btn ghost" type="button" data-ar="again" data-i18n="arAgain"></button>
-      <button class="btn accent" type="button" data-ar="exit" data-i18n="arExit"></button>
+    <div class="ar-hint"></div>
+    <div class="ar-controls">
+      <div class="ar-size">
+        <button class="btn ghost" type="button" data-ar="smaller" aria-label="−">−</button>
+        <button class="btn ghost ar-pct" type="button" data-ar="full">100%</button>
+        <button class="btn ghost" type="button" data-ar="bigger" aria-label="+">+</button>
+      </div>
+      <div class="ar-bar">
+        <button class="btn ghost" type="button" data-ar="again" data-i18n="arAgain"></button>
+        <button class="btn accent" type="button" data-ar="exit" data-i18n="arExit"></button>
+      </div>
     </div>
   </div>
 
