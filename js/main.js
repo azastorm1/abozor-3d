@@ -373,6 +373,7 @@ async function loadModels() {
     todo.map(async (o) => {
       try {
         const src = await loadGLB(file(byId.get(o.spec.id)));
+        await driveOver();
         const built = buildModelCar(src, o.spec, { color: o.spec.colors[o.colorIndex] });
         await warm(built.group);
         swapIn(o.root, built);
@@ -396,6 +397,7 @@ async function loadModels() {
     if (!car || !byId.has(p.model)) continue;
     try {
       const src = await loadGLB(file(byId.get(p.model)));
+      await driveOver();
       const spec = p.decor ? p.spec : { ...car, L: p.spec.L, W: p.spec.W, twoTone: 0, colors: p.spec.colors };
       const built = buildModelCar(src, spec, { ...(p.sky && { envMap: skyEnvMap }), color: spec.colors[p.colorIndex ?? 0] });
       await warm(built.group);
@@ -412,6 +414,11 @@ async function loadModels() {
       console.warn('3D-модель не загрузилась:', p.model, e);
     }
   }
+}
+
+// Во время тест-драйва машины в зале не подменяем: подготовка новой модели дала бы рывок в поездке.
+async function driveOver() {
+  while (state === 'drive') await new Promise((r) => setTimeout(r, 300));
 }
 
 // ---------- Метки над машинами ----------
@@ -482,7 +489,7 @@ function activate(h) {
 const ray = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 function onTap(e) {
-  if (state === 'intro' || state === 'entering' || tour?.justStopped()) return;
+  if (state === 'intro' || state === 'entering' || state === 'drive' || tour?.justStopped()) return;
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(ndc, camera);
   ray.far = 30;
@@ -569,6 +576,7 @@ function viewpoint(i) {
 
 function openCar(i, { done } = {}) {
   if (state === 'intro' || state === 'entering') return;
+  if (state === 'drive') endDrive();
   if (space !== 'hall') return warp('hall', () => openCar(i, { done })); // машины с карточками — только в зале
   if (i !== current) sound?.stopEngine();
   current = i;
@@ -875,6 +883,11 @@ function syncSound() {
   const text = `${t(on ? 'soundOff' : 'soundOn')} (O)`;
   b.setAttribute('aria-label', text);
   b.title = text;
+  const d = $('#drive-ui [data-drive="sound"]');
+  d.classList.toggle('muted', !on);
+  d.hidden = !audioOk;
+  d.setAttribute('aria-label', text);
+  d.title = text;
   syncEngine();
 }
 // Кнопка «Звук двигателя» в карточке: подпись и состояние.
@@ -895,8 +908,10 @@ function setNight(on, instant = false) {
 function timeTip() {
   if (!dayNight) return;
   const text = `${t(dayNight.night ? 'toDay' : 'toEve')} (N)`;
-  $('#tool-time').setAttribute('aria-label', text);
-  $('#tool-time').title = text;
+  for (const b of [$('#tool-time'), $('#drive-ui [data-drive="time"]')]) {
+    b.setAttribute('aria-label', text);
+    b.title = text;
+  }
 }
 
 function renderCard() {
@@ -942,6 +957,84 @@ function renderCard() {
     arChip.after(link);
     arChip.hidden = true;
   }
+}
+
+// ---------- Тест-драйв ----------
+// Поездка идёт в отдельной сцене (js/drive.js): зал в это время не рисуется и не меняется, после выхода всё на месте.
+let drive = null;
+let driveJob = 0; // номер запуска: выход во время загрузки отменяет его
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Отдельная копия машины для поездки, в выбранном цвете (геометрия модели общая с залом).
+async function buildDriveCar(i) {
+  const o = carObjs[i];
+  const root = buildCar({ ...o.spec, colors: [o.spec.colors[o.colorIndex]] });
+  const id = o.model || o.spec.id;
+  const m = (await loadManifest()).find((x) => x.id === id);
+  if (m) {
+    try {
+      const src = await loadGLB((mobile || lowQuality) && m.lo ? m.lo : m.file);
+      swapIn(root, buildModelCar(src, o.spec, { color: o.spec.colors[o.colorIndex] }));
+    } catch (e) { console.warn('3D-модель для тест-драйва не загрузилась:', id, e); }
+  }
+  setCarColor(root, o.spec.colors[o.colorIndex]);
+  if (o.spec.twoTone) setupTwoTone(root, 0);
+  return root;
+}
+
+async function startDrive(i) {
+  if (state !== 'card' || i < 0) return;
+  state = 'drive';
+  const job = ++driveJob;
+  tour.stop();
+  closeModal();
+  closeDrawer();
+  controls.enabled = false;
+  controls.keys.clear();
+  sound.stopEngine();
+  document.activeElement?.blur?.();
+  const cover = $('#drive-cover');
+  cover.classList.add('on');
+  try {
+    const [lib, root] = await Promise.all([import('./drive.js'), buildDriveCar(i), wait(240)]);
+    if (job !== driveJob) return;
+    drive ??= lib.createDrive({ renderer, ui: $('#drive-ui'), skyTex: showroom.skyTex, sound, t });
+    await drive.show(root, carObjs[i].spec, { k: dayNight.k, env: skyEnvMap });
+    if (job !== driveJob) return;
+    $('#drive-ui .dh-keys').textContent = t(touch ? 'driveHintTouch' : 'driveHint');
+    document.body.classList.add('driving');
+    syncSound();
+    drive.start();
+  } catch (e) {
+    console.warn('Тест-драйв не открылся:', e);
+    if (job === driveJob) {
+      endDrive();
+      toast(t('driveFail'));
+    }
+  }
+  if (job === driveJob) cover.classList.remove('on');
+}
+
+// Мгновенный выход (без затемнения): обратно в зал, к той же карточке.
+function endDrive() {
+  if (state !== 'drive') return;
+  driveJob++;
+  drive?.stop();
+  document.body.classList.remove('driving');
+  controls.enabled = true;
+  controls.keys.clear();
+  state = 'card';
+  renderCard();
+  tour.touch();
+  $('#drive-cover').classList.remove('on');
+}
+
+async function stopDrive() {
+  if (state !== 'drive') return;
+  const job = driveJob;
+  $('#drive-cover').classList.add('on');
+  await wait(230);
+  if (job === driveJob) endDrive();
 }
 
 // ---------- Окна ----------
@@ -1070,10 +1163,29 @@ function buildUI() {
     }
     if (act === 'engine') sound.engineToggle(carObjs[current].spec.sound).then(syncSound);
     if (act === 'ar') startAR(current);
+    if (act === 'drive') startDrive(current);
+  });
+  $('#drive-ui').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-drive]');
+    if (!b) return;
+    b.blur();
+    const action = b.dataset.drive;
+    if (action === 'exit') stopDrive();
+    else if (action === 'camera') drive?.cycleView();
+    else if (action === 'reset') drive?.reset();
+    else if (action === 'time') setNight(!dayNight.night);
+    else if (action === 'sound') setSound(!sound.enabled);
   });
 
   addEventListener('keydown', (e) => {
     if (e.target.closest && e.target.closest('input, textarea')) return;
+    if (state === 'drive') { // руль и педали слушает drive.js, здесь только общее
+      if (e.code === 'Escape') stopDrive();
+      else if (e.code === 'KeyF') toggleFullscreen();
+      else if (e.code === 'KeyN') setNight(!dayNight.night);
+      else if (e.code === 'KeyO') setSound(!sound.enabled);
+      return;
+    }
     if (e.code === 'Escape') {
       if ($('#modal').classList.contains('show')) closeModal();
       else if ($('#carlist').classList.contains('show')) closeDrawer();
@@ -1109,6 +1221,11 @@ function applyLang() {
   tip('#tool-tour', `${t('tour')} (T)`);
   timeTip();
   syncSound();
+  for (const [id, key] of [['camera', 'driveCam'], ['reset', 'driveReset']]) {
+    const b = $(`#drive-ui [data-drive="${id}"]`);
+    b.setAttribute('aria-label', t(key));
+    b.title = t(key);
+  }
   minimap?.labels();
   $('#hint').textContent = touch ? t('hintTouch') : t('hintDesktop');
   for (const h of hotspots) {
@@ -1206,6 +1323,12 @@ function loop() {
   controls.update(dt);
   walkThrough();
   portals.update(dt, time, camera.position, space);
+  if (state === 'drive') {
+    dayNight.update(dt);
+    sound.update(dt, { z: 10, speed: 0, walking: false });
+    if (drive?.ready) drive.frame(dt, { k: dayNight.k, env: skyEnvMap });
+    return;
+  }
   dayNight.update(dt);
   sound.update(dt, { z: camera.position.z, speed: Math.hypot(controls.vel.x, controls.vel.z), walking: state === 'walk' && controls.enabled && controls.moving });
   tour.update(dt);
@@ -1243,6 +1366,8 @@ window.__abozor = {
   setArKind(k) { arKind = k; if (state === 'card') renderCard(); },
   buildArCar,
   get arSession() { return arSession; },
+  startDrive, stopDrive,
+  get drive() { return drive; },
   get controls() { return controls; },
   // Отладка: материалы машины i и подсветка тех, что подходят под выражение.
   mats(i) {

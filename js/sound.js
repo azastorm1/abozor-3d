@@ -86,6 +86,8 @@ const decodeCopy = (ctx, ab) => new Promise((ok, fail) => ctx.decodeAudioData(ab
 // vtwin — V-образный «двойка» мотоцикла, s63 — современный V8 (подгазовка), v12, i6 — рядная «шестёрка».
 const ENGINE_FILES = { v8c: 'engines/v8c.mp3', r4: 'engines/r4.mp3', vtwin: 'engines/vtwin.mp3', s63: 'engines/s63.mp3', v12: 'engines/v12.mp3', i6: 'engines/i6.mp3' };
 const STEP_FILE = { url: 'steps.mp3', count: 6, every: 0.5, len: 0.45 };
+// Самый ровный кусок каждой записи (секунды) — из него собирается бесконечный звук мотора для тест-драйва.
+const DRIVE_CUT = { v8c: [2.85, 4.45], r4: [5.4, 7], vtwin: [2.7, 3.85], s63: [0.95, 1.75], v12: [0.8, 1.6], i6: [0.75, 1.55] };
 
 // ---------- Звук сайта ----------
 
@@ -317,6 +319,136 @@ export function createSound() {
     return true;
   }
 
+  // Кусок записи → петля без щелчка: конец плавно переходит в начало, громкость у всех моторов выровнена.
+  function makeLoop(buf, [a, b]) {
+    const sr = buf.sampleRate, src = buf.getChannelData(0);
+    const from = Math.floor(a * sr), to = Math.min(buf.length, Math.floor(b * sr));
+    const fade = Math.floor(Math.min(0.14 * sr, (to - from) * 0.25));
+    const n = to - from - fade;
+    const out = ctx.createBuffer(1, n, sr);
+    const d = out.getChannelData(0);
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      let v = src[from + i];
+      if (i < fade) {
+        const k = (i / fade) * Math.PI / 2;
+        v = v * Math.sin(k) + src[from + n + i] * Math.cos(k);
+      }
+      d[i] = v;
+      sum += v * v;
+    }
+    const gain = Math.min(8, 0.13 / (Math.sqrt(sum / n) || 1));
+    for (let i = 0; i < n; i++) d[i] *= gain;
+    return out;
+  }
+
+  // Звук поездки: мотор по оборотам, шум шин и ветра по скорости, стук об ограждение.
+  // snd — spec.sound машины; null — электромобиль (тихий свист моторов). Возвращает { set, stop }.
+  function driveStart(snd) {
+    if (!ctx) return null;
+    const fam = snd ? (ENGINE_FILES[snd.fam] ? snd.fam : 'i6') : null;
+    const base = clamp(snd?.rate ?? 1, 0.7, 1.25), loud = clamp(snd?.gain ?? 1, 0.6, 1.1);
+    const nodes = [], sources = [];
+    const add = (node) => (nodes.push(node), node);
+    const gainTo = (dest, value = 0) => {
+      const g = add(ctx.createGain());
+      g.gain.value = value;
+      g.connect(dest);
+      return g;
+    };
+    const filterTo = (dest, type, f, q = 0.7) => {
+      const b = add(ctx.createBiquadFilter());
+      b.type = type;
+      b.frequency.value = f;
+      b.Q.value = q;
+      b.connect(dest);
+      return b;
+    };
+    const loop = (buf, dest, offset = 0) => {
+      const s = add(ctx.createBufferSource());
+      s.buffer = buf;
+      s.loop = true;
+      s.connect(dest);
+      s.start(0, offset);
+      sources.push(s);
+      return s;
+    };
+    const out = gainTo(master);
+    out.gain.setTargetAtTime(1, ctx.currentTime, 0.25);
+    const eng = gainTo(out);
+    const lp = filterTo(eng, 'lowpass', 2000, 0.5);
+    const road = gainTo(out), wind = gainTo(out);
+    loop(noiseBuffer(ctx, 3, true), filterTo(road, 'lowpass', 520));
+    loop(noiseBuffer(ctx, 3, false), filterTo(wind, 'bandpass', 900, 0.5));
+
+    let voices = [], whine = [], dead = false, last = -1, lastHit = -1;
+    if (fam) {
+      loadEngine(fam).then((buf) => {
+        if (dead) return;
+        const cut = makeLoop(buf, DRIVE_CUT[fam]);
+        // второй голос на октаву ниже и со сдвигом по петле: плотнее и без заметного повтора
+        voices = [[1, 1, 0], [0.5, 0.5, cut.duration / 2]].map(([mul, level, offset]) => {
+          const src = loop(cut, gainTo(lp, level), offset);
+          src.playbackRate.value = base * 0.8 * mul;
+          return { src, mul };
+        });
+      }).catch((e) => console.warn('Запись двигателя не загрузилась:', e));
+    } else {
+      for (const [type, level] of [['sine', 1], ['triangle', 0.35]]) {
+        const o = add(ctx.createOscillator());
+        o.type = type;
+        o.connect(gainTo(lp, level));
+        o.start();
+        sources.push(o);
+        whine.push(o);
+      }
+      lp.frequency.value = 5000;
+    }
+
+    return {
+      get ready() { return fam ? voices.length > 0 : true; },
+      get fam() { return fam; },
+      // rpm и load — 0…1, speed — доля от максимальной скорости, hit — удар об ограждение (м/с)
+      set(rpm, load, speed, hit = 0) {
+        if (ctx.state !== 'running') return;
+        const now = ctx.currentTime;
+        if (hit > 2 && now - lastHit > 0.45) { // глухой удар: тот же «шаг», но ниже и громче
+          lastHit = now;
+          const s = ctx.createBufferSource();
+          s.buffer = steps[0];
+          s.playbackRate.value = 0.45;
+          const g = ctx.createGain();
+          g.gain.value = Math.min(0.9, hit / 14);
+          s.connect(g).connect(master);
+          s.start();
+        }
+        if (now - last < 0.04) return; // чаще и не слышно
+        last = now;
+        const to = (p, v, tc = 0.07) => p.setTargetAtTime(v, now, tc);
+        if (fam) {
+          const rate = base * (0.8 + 1.15 * rpm);
+          voices.forEach((v) => to(v.src.playbackRate, rate * v.mul));
+          to(eng.gain, (0.45 + 0.45 * load + 0.25 * rpm) * loud);
+          to(lp.frequency, Math.min(snd.lp || 12000, 900 + 4000 * rpm + 4000 * load));
+        } else {
+          whine.forEach((o, i) => to(o.frequency, (170 + 1300 * speed) * (i ? 2.01 : 1)));
+          to(eng.gain, 0.012 + 0.03 * load + 0.025 * Math.min(1, speed * 2));
+        }
+        to(road.gain, 0.22 * Math.min(1, speed * 2.2), 0.15);
+        to(wind.gain, 0.16 * speed * speed, 0.2);
+      },
+      stop() {
+        if (dead) return;
+        dead = true;
+        const now = ctx.currentTime;
+        out.gain.cancelScheduledValues(now);
+        out.gain.setTargetAtTime(0, now, 0.06);
+        sources.forEach((s) => { try { s.stop(now + 0.4); } catch {} });
+        setTimeout(() => nodes.forEach((n) => { try { n.disconnect(); } catch {} }), 700);
+      },
+    };
+  }
+
   // Заранее качаем запись двигателя открытой машины (только если звук включён).
   function preload(fam) {
     if (enabled && ctx && fam) loadEngine(fam).catch(() => {});
@@ -347,6 +479,7 @@ export function createSound() {
     engineToggle,
     preload,
     stopEngine,
+    driveStart,
     update,
   });
 }
