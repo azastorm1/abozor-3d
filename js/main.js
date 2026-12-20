@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CARS, BASES, DECOR, TEASER, CONTACT, I18N, SOUND_CREDITS } from './data.js';
 import { buildShowroom, buildInteriorEnv, buildSkyEnv, HALL, ZONES } from './showroom.js';
 import { buildPortals } from './portals.js';
-import { PORTALS, ROOMS } from './layout.js';
+import { DOORS, ROOMS } from './layout.js';
 import { createReflectionTwins } from './reflect.js';
 import { buildCar, setCarColor, setupTwoTone } from './cars.js';
 import { WalkControls } from './controls.js';
@@ -52,7 +52,7 @@ const carObjs = [];
 const hotspots = [];
 let showroom, controls, travel, minimap, tour, dayNight, sound, reflection;
 let teaserRoot = null;
-// Где посетитель: зал автосалона или одно из помещений Toyota за дверью в восточной стене.
+// Где посетитель: зал автосалона, улица за его восточной стеной или одно из помещений Toyota на этой улице.
 let space = 'hall';
 let portals = null;
 let warping = false;
@@ -117,7 +117,9 @@ async function init() {
   showroom = buildShowroom(scene, renderer, { mobile, skyEnv });
   reflection = createReflectionTwins(showroom.floor, scene);
   colliders.push(...showroom.colliders);
-  dayNight = createDayNight({ renderer, scene, hemi, sun, showroom, interiorDay: interiorEnv, skyDay: skyEnv, onSkyEnv: (e) => (skyEnvMap = e) });
+  // вечер: здание и город вокруг зала — в showroom, фонари и окна на улице Toyota — в portals
+  const outside = { setTime: (k) => { showroom.setTime(k); portals?.setTime(k); } };
+  dayNight = createDayNight({ renderer, scene, hemi, sun, showroom: outside, interiorDay: interiorEnv, skyDay: skyEnv, onSkyEnv: (e) => (skyEnvMap = e) });
 
   CARS.forEach((spec, i) => {
     const root = buildCar(spec);
@@ -197,8 +199,8 @@ async function init() {
   }
   skyEnvMap = skyEnv;
 
-  // Ворота и дверь в Toyota Service и Toyota Salon; машины в тех помещениях грузятся вместе с парковочными.
-  portals = buildPortals(scene, { buildCar });
+  // Улица и помещения Toyota за восточной стеной; машины там грузятся вместе с парковочными.
+  portals = buildPortals(scene, { buildCar, skyEnv, skyTex: showroom.skyTex });
   colliders.push(...portals.colliders);
   hotspots.push(...portals.hotspots);
   parkedObjs.push(...portals.cars);
@@ -467,7 +469,7 @@ function activate(h) {
   if (h.type === 'car') openCar(h.index);
   else if (h.type === 'desk') openContact();
   else if (h.type === 'teaser') toast(t('teaser'));
-  else if (h.type === 'portal') goPortal(h.to);
+  else if (h.type === 'portal') goPortal(h.door);
 }
 
 // ---------- Клик по сцене ----------
@@ -486,7 +488,7 @@ function onTap(e) {
   if (!pick) return;
   if (pick.type === 'car') openCar(pick.index);
   else if (pick.type === 'teaser') toast(t('teaser'));
-  else if (pick.type === 'portal') goPortal(pick.to);
+  else if (pick.type === 'portal') goPortal(pick.door);
 }
 
 // ---------- Карточка машины ----------
@@ -603,10 +605,19 @@ function closeCard() {
   minimap?.setCurrent(-1);
 }
 
-// ---------- Двери в Toyota Service и Toyota Salon ----------
-// Переход через затемнение: зал и помещения стоят отдельно, лететь между ними камере некуда.
-function warp(to, then) {
-  if (warping) { afterWarp = () => warp(to, then); return; } // выполнится, когда закончится текущий переход
+// ---------- Ворота и двери: зал ↔ улица ↔ помещения Toyota ----------
+const doorById = (id) => DOORS.find((d) => d.id === id);
+// Где встать после прохода: в 2,6 м от двери d, спиной к ней.
+function arrival(d) {
+  const mid = (d.from + d.to) / 2, off = d.at + d.into * 2.6;
+  const alongX = d.wall === 'x'; // стена поперёк x: отходим от неё по x
+  return { x: alongX ? off : mid, z: alongX ? mid : off, yaw: Math.atan2(alongX ? -d.into : 0, alongX ? 0 : -d.into) };
+}
+
+// Переход через затемнение: места стоят отдельно, лететь между ними камере некуда.
+// via — дверь, через которую идём (появимся у парной); без неё (кнопка возврата, карточка) берётся дверь по умолчанию.
+function warp(to, then, via) {
+  if (warping) { afterWarp = () => warp(to, then, via); return; } // выполнится, когда закончится текущий переход
   if (to === space) return then?.();
   warping = true;
   travel.cancel();
@@ -615,23 +626,17 @@ function warp(to, then) {
   const fade = $('#fade');
   fade.classList.add('on');
   setTimeout(() => {
-    const from = space;
+    // без двери: из сервиса — к воротам зала, из остальных мест — к его двери; вне зала — первая дверь этого места
+    const exit = via ? doorById(via.pair) : to === 'hall' ? doorById(space === 'service' ? 'hall-gate' : 'hall-door') : DOORS.find((d) => d.space === to);
     space = to;
-    if (to === 'hall') {
-      // появляемся перед той дверью, через которую уходили, лицом в зал
-      const p = PORTALS.find((q) => q.id === from);
-      camera.position.set(HALL.maxX - 2.8, 1.65, (p.z0 + p.z1) / 2);
-      controls.yaw = Math.PI / 2;
-    } else {
-      const { minX, back } = ROOMS[to];
-      camera.position.set(minX + 2.6, 1.65, (back.z0 + back.z1) / 2);
-      controls.yaw = -Math.PI / 2;
-    }
+    const a = arrival(exit);
+    camera.position.set(a.x, 1.65, a.z);
+    controls.yaw = a.yaw;
     controls.pitch = 0;
     controls.vel.x = controls.vel.z = 0;
     controls.apply();
-    // В помещениях дальняя граница близко: зал и город вокруг него не рисуются вовсе.
-    camera.far = to === 'hall' ? 1200 : 60;
+    // За пределами зала дальняя граница близко: сам зал и город вокруг него не рисуются вовсе.
+    camera.far = to === 'hall' ? 1200 : ROOMS[to].far;
     camera.updateProjectionMatrix();
     portals.show(to);
     document.body.classList.toggle('annex', to !== 'hall');
@@ -644,29 +649,34 @@ function warp(to, then) {
   }, 260);
 }
 
-// Подойти к двери в зале и пройти в неё (по метке, нажатию на дверь или значку на схеме).
-function goPortal(to) {
-  if (state !== 'walk' && state !== 'card') return;
-  if (to === 'hall' || space !== 'hall') return warp(to);
-  const p = PORTALS.find((q) => q.id === to);
-  const pos = new THREE.Vector3(HALL.maxX - 2.6, 1.65, (p.z0 + p.z1) / 2);
+// Пройти через дверь по метке, нажатию на неё или значку на схеме (в зале — сначала подлететь к ней).
+function goPortal(id) {
+  const d = doorById(id);
+  if (!d || (state !== 'walk' && state !== 'card')) return;
+  if (d.space !== space) return warp(d.space, () => goPortal(id));
+  const to = doorById(d.pair).space;
+  if (space !== 'hall') return warp(to, null, d);
+  const a = arrival(d);
+  const pos = new THREE.Vector3(a.x, 1.65, a.z);
   closeCard();
-  travel.travel(pos, -Math.PI / 2, 0, {
+  travel.travel(pos, a.yaw + Math.PI, 0, {
     // даём воротам доехать; если посетитель за это время ушёл, не переносим
-    done: () => setTimeout(() => { if (camera.position.distanceTo(pos) < 1.2 && state === 'walk') warp(to); }, 550),
+    done: () => setTimeout(() => { if (camera.position.distanceTo(pos) < 1.2 && state === 'walk') warp(to, null, d); }, 550),
   });
 }
 
-// Пешком: упёрся в открытую дверь лицом вперёд — прошёл.
+// Пешком: упёрся в открытую дверь, идя в неё, — прошёл.
 function walkThrough() {
   if (warping || state !== 'walk' || controls.tween || !controls.moving) return;
   const { x, z } = camera.position;
-  const inside = (d) => z > d.z0 + 0.1 && z < d.z1 - 0.1;
-  if (space === 'hall') {
-    if (x < HALL.maxX - 0.75 || controls.vel.x < 0.3) return;
-    const p = PORTALS.find(inside);
-    if (p) warp(p.id);
-  } else if (x < ROOMS[space].minX + 0.75 && controls.vel.x < -0.3 && inside(ROOMS[space].back)) warp('hall');
+  for (const d of DOORS) {
+    if (d.space !== space) continue;
+    const alongX = d.wall === 'x';
+    const along = alongX ? z : x;
+    const dist = ((alongX ? x : z) - d.at) * d.into; // сколько до стены
+    const speed = (alongX ? controls.vel.x : controls.vel.z) * d.into; // меньше нуля — идём в стену
+    if (along > d.from + 0.1 && along < d.to - 0.1 && dist < 0.8 && speed < -0.3) return warp(doorById(d.pair).space, null, d);
+  }
 }
 
 // ---------- Переходы по схеме зала ----------
@@ -1079,7 +1089,7 @@ function applyLang() {
   minimap?.labels();
   $('#hint').textContent = touch ? t('hintTouch') : t('hintDesktop');
   for (const h of hotspots) {
-    $('.hs-name', h.el).textContent = h.type === 'teaser' ? t('teaser') : h.name;
+    $('.hs-name', h.el).textContent = h.type === 'teaser' ? t('teaser') : h.i18n ? `← ${t(h.i18n)}` : h.name;
     $('.hs-hint', h.el).textContent = touch ? t('tap') : t('press');
   }
   if ($('#carlist').classList.contains('show')) openDrawer();

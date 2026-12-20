@@ -25,17 +25,29 @@ export const ISLAND = { x: 33.8, z: -9.0 };
 export const DESK = { x: 5.0, z: -6.4 };
 export const TREE = { x: 8.6, z: -3.3 };
 
-// Ворота и дверь в восточной стене зала (x = HALL.maxX): z0…z1 — проём, h — высота.
-// id — какое помещение за ними (ROOMS). Какая дверь куда ведёт, меняется здесь.
-export const PORTALS = [
-  { id: 'service', kind: 'gate', z0: -15.2, z1: -10.6, h: 3.6, title: 'Toyota Service' },
-  { id: 'salon', kind: 'door', z0: -5.4, z1: -3.2, h: 2.7, title: 'Toyota Salon' },
-];
-// Помещения за ними стоят отдельно, далеко от зала (из зала их не видно). back — проём на их западной стене: вернуться в зал.
+// За восточной стеной зала — узкая улица: по одну сторону Toyota Service, по другую Toyota Salon.
+// Улица и помещения стоят отдельно, далеко от зала (из зала их не видно); переход — через короткое затемнение.
+// Границы — где можно ходить; far — дальняя граница отрисовки камеры в этом месте.
 export const ROOMS = {
-  service: { minX: 600, maxX: 622, minZ: -18, maxZ: 0, H: 5, back: { z0: -11.3, z1: -6.7, h: 3.6 } },
-  salon: { minX: 700, maxX: 720, minZ: -14, maxZ: 0, H: 5, back: { z0: -8.1, z1: -5.9, h: 2.7 } },
+  street: { minX: 500, maxX: 536, minZ: -9, maxZ: 0, H: 6.5, far: 200 },
+  service: { minX: 600, maxX: 622, minZ: -18, maxZ: 0, H: 5, far: 60 },
+  salon: { minX: 700, maxX: 720, minZ: -14, maxZ: 0, H: 5, far: 60 },
 };
+
+// Все ворота и двери. space — где стоит, pair — с какой соединена (обе должны ссылаться друг на друга).
+// wall: 'x' — стена поперёк оси x (проём тянется по z), 'z' — стена вдоль x (проём по x). at — координата стены,
+// from…to — проём, into — в какую сторону от стены помещение (+1 или -1), h — высота, sign — название.
+// noSign — таблички над проёмом нет (на улице крупные вывески уже на самих зданиях); noSpot — без своей метки.
+export const DOORS = [
+  { id: 'hall-gate', space: 'hall', pair: 'street-gate', kind: 'gate', wall: 'x', at: HALL.maxX, into: -1, from: -15.2, to: -10.6, h: 3.6, sign: 'Toyota Service' },
+  { id: 'hall-door', space: 'hall', pair: 'street-door', kind: 'door', wall: 'x', at: HALL.maxX, into: -1, from: -5.4, to: -3.2, h: 2.7, sign: 'Toyota Salon' },
+  { id: 'street-gate', space: 'street', pair: 'hall-gate', kind: 'gate', wall: 'x', at: 500, into: 1, from: -7.8, to: -3.8, h: 3.6, sign: 'Abozor Premium', noSign: true },
+  { id: 'street-door', space: 'street', pair: 'hall-door', kind: 'door', wall: 'x', at: 500, into: 1, from: -3.0, to: -0.9, h: 2.7, sign: 'Abozor Premium', noSign: true, noSpot: true },
+  { id: 'street-service', space: 'street', pair: 'service-exit', kind: 'gate', wall: 'z', at: -9, into: 1, from: 511, to: 515.4, h: 3.6, sign: 'Toyota Service', noSign: true },
+  { id: 'street-salon', space: 'street', pair: 'salon-exit', kind: 'door', wall: 'z', at: 0, into: -1, from: 512.1, to: 514.3, h: 2.7, sign: 'Toyota Salon', noSign: true },
+  { id: 'service-exit', space: 'service', pair: 'street-service', kind: 'gate', wall: 'x', at: 600, into: 1, from: -11.3, to: -6.7, h: 3.6, sign: 'Chiqish · Выход' },
+  { id: 'salon-exit', space: 'salon', pair: 'street-salon', kind: 'door', wall: 'x', at: 700, into: 1, from: -8.1, to: -5.9, h: 2.7, sign: 'Chiqish · Выход' },
+];
 
 // Всё, что стоит на полу и перегораживает путь: для проверок расстановки (прямоугольники по осям).
 // [имя, x, z, hx, hz]. «вход» и «проход» — запретные зоны для машин, а не предметы.
@@ -48,7 +60,7 @@ export const FURNITURE = [
   ...COLUMNS.map((x) => [`колонна ${x}`, x, -0.7, 0.3, 0.3]),
   ['вход', 0, -1.5, 1.9, 1.5],
   ['проход от входа', 0, -8.4, 1.0, 6.9],
-  ...PORTALS.map((p) => [`проход: ${p.title}`, HALL.maxX - 1.6, (p.z0 + p.z1) / 2, 1.6, (p.z1 - p.z0) / 2]),
+  ...DOORS.filter((d) => d.space === 'hall').map((d) => [`проход: ${d.sign}`, HALL.maxX - 1.6, (d.from + d.to) / 2, 1.6, (d.to - d.from) / 2]),
 ];
 
 // Зоны зала. Их читают схема зала (рамки, подписи, быстрый переход) и режим показа.

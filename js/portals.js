@@ -1,11 +1,13 @@
-// Ворота и дверь в восточной стене зала и два помещения за ними (Toyota Service и Toyota Salon).
-// Помещения стоят далеко в стороне от зала: из зала их не видно, переход — через короткое затемнение (main.js).
-// Пока это заготовки: обстановку и машины нужно переделать по фотографиям настоящих сервиса и салона.
+// Ворота и двери в восточной стене зала, узкая улица за ней и два помещения на этой улице
+// (по одну сторону Toyota Service, по другую Toyota Salon). Где что стоит и что с чем соединено — ROOMS и DOORS
+// в layout.js. Улица и помещения стоят далеко в стороне от зала, переход — через затемнение (main.js).
+// Пока это заготовки: вид улицы, обстановку и машины нужно переделать по фотографиям настоящего места.
 import * as THREE from 'three';
 import * as T from './textures.js';
-import { HALL, PORTALS, ROOMS } from './layout.js';
+import { DOORS, ROOMS } from './layout.js';
 
 const std = (color, roughness = 0.8, metalness = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+const TOYOTA_RED = 0xc8102e;
 
 function canvasTexture(w, h, paint) {
   const c = document.createElement('canvas');
@@ -18,8 +20,33 @@ function canvasTexture(w, h, paint) {
   return t;
 }
 
-// Что «видно» в открытом проёме: намёк на помещение за ним.
+// Что «видно» в открытом проёме: намёк на то место, куда он ведёт.
 const glimpse = {
+  street: () => canvasTexture(512, 512, (g, w, h) => {
+    const sky = g.createLinearGradient(0, 0, 0, h * 0.62);
+    sky.addColorStop(0, '#8fb3d9');
+    sky.addColorStop(1, '#d9e4ee');
+    g.fillStyle = sky;
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#8d9096';
+    g.fillRect(0, 150, 150, 170);
+    g.fillStyle = '#e9e7e3';
+    g.fillRect(362, 150, 150, 170);
+    g.fillStyle = '#c8102e';
+    g.fillRect(362, 168, 150, 12);
+    g.fillStyle = '#c3b8a2';
+    g.fillRect(196, 210, 120, 110);
+    g.fillStyle = '#b5b2ac';
+    g.fillRect(0, 318, w, h - 318);
+    g.fillStyle = '#4b4e53';
+    g.beginPath();
+    g.moveTo(232, 318); g.lineTo(280, 318); g.lineTo(440, h); g.lineTo(72, h);
+    g.fill();
+    g.strokeStyle = '#e8e8e4';
+    g.lineWidth = 7;
+    g.setLineDash([30, 26]);
+    g.beginPath(); g.moveTo(256, 326); g.lineTo(256, h); g.stroke();
+  }),
   service: () => canvasTexture(512, 512, (g, w, h) => {
     const bg = g.createLinearGradient(0, 0, 0, h);
     bg.addColorStop(0, '#17191c');
@@ -63,14 +90,20 @@ const glimpse = {
   }),
 };
 
-export function buildPortals(scene, { buildCar }) {
+export function buildPortals(scene, { buildCar, skyEnv, skyTex }) {
   const colliders = [];
   const hotspots = [];
   const picks = [];
-  const cars = []; // машины в помещениях: модели подставит общий загрузчик в main.js
-  const leaves = []; // всё, что открывается
+  const cars = []; // машины на улице и в помещениях: модели подставит общий загрузчик в main.js
+  const doors = [];
+  const evening = []; // что меняется вечером: функции от k (0 — день, 1 — вечер)
   const groups = { hall: new THREE.Group() };
   scene.add(groups.hall);
+  for (const id of Object.keys(ROOMS)) {
+    groups[id] = new THREE.Group();
+    groups[id].visible = false;
+    scene.add(groups[id]);
+  }
 
   const mesh = (geo, m, x, y, z, parent) => {
     const o = new THREE.Mesh(geo, m);
@@ -84,33 +117,52 @@ export function buildPortals(scene, { buildCar }) {
     o.rotation.set(rx, ry, 0);
     return o;
   };
+  const solid = (x, z, hx, hz, h) => colliders.push({ type: 'box', x, z, hx, hz, rot: 0, h });
+  const textSign = (text, w, opts = {}) => new THREE.MeshBasicMaterial({ map: T.textSignTexture(text.toUpperCase(), { w: 1024, h: 160, size: 74, spacing: 8, ...opts }) });
 
+  function car(group, id, hex, L, W, x, z, heading, { y = 0, sky = false, block = true } = {}) {
+    const spec = { type: 'sedan', style: 'generic', L, W, H: 1.45, colors: [{ hex }] };
+    const root = buildCar(spec, sky ? { envMap: skyEnv } : undefined);
+    root.position.set(x, y, z);
+    root.rotation.y = heading - Math.PI / 2;
+    group.add(root);
+    cars.push({ spec, root, model: id, sky });
+    if (!block) return;
+    // столкновение — прямоугольник по осям вокруг повёрнутой машины
+    const c = Math.abs(Math.sin(heading)), s = Math.abs(Math.cos(heading));
+    solid(x, z, (L * c + W * s) / 2, (L * s + W * c) / 2, 1.6 + y);
+  }
+
+  // ---------- Ворота и двери ----------
   const frameMat = std(0x141518, 0.45, 0.6);
   const headMat = std(0x26282c, 0.6, 0.4);
   const lampOn = new THREE.MeshBasicMaterial({ color: 0xffa22e, toneMapped: false });
+  const spaceOf = (id) => DOORS.find((d) => d.id === id).space;
 
-  // Проём на стене. Местные оси: x — вдоль стены, y — вверх, z — от стены в помещение. Всё не ближе 2 см к стене.
-  //   space — где стоит, to — куда ведёт ('hall' — обратно в зал).
-  function doorway({ space, to, kind, wallX, inward, z0, z1, h, label }) {
-    const w = z1 - z0, zc = (z0 + z1) / 2;
+  // Местные оси проёма: x — вдоль стены, y — вверх, z — от стены в помещение. Всё не ближе 2 см к стене.
+  function doorway(def) {
+    const { space, kind, wall, at, into, from, to, h } = def;
+    const target = spaceOf(def.pair);
+    const w = to - from, mid = (from + to) / 2, alongX = wall === 'x';
     const g = new THREE.Group();
-    g.position.set(wallX, 0, zc);
-    g.rotation.y = inward < 0 ? -Math.PI / 2 : Math.PI / 2;
+    g.position.set(alongX ? at : mid, 0, alongX ? mid : at);
+    g.rotation.y = alongX ? (into * Math.PI) / 2 : into > 0 ? 0 : Math.PI;
     groups[space].add(g);
-    const pick = { type: 'portal', to };
+    const pick = { type: 'portal', door: def.id };
 
-    plane(w, h, new THREE.MeshBasicMaterial({ map: glimpse[to]() }), 0, h / 2, 0.03, g);
+    plane(w, h, new THREE.MeshBasicMaterial({ map: glimpse[target]() }), 0, h / 2, 0.03, g);
     const headH = kind === 'gate' ? 0.5 : 0.2;
     for (const s of [-1, 1]) box(0.16, h, 0.14, frameMat, s * (w / 2 + 0.08), h / 2, 0.09, g);
     box(w + 0.32, headH, kind === 'gate' ? 0.34 : 0.16, headMat, 0, h + headH / 2, kind === 'gate' ? 0.19 : 0.1, g);
 
-    const sw = Math.min(Math.max(w + 0.3, 2.6), 3.8);
-    const sign = new THREE.MeshBasicMaterial({ map: T.textSignTexture(label.toUpperCase(), { w: 1024, h: 160, size: 74, spacing: 8 }) });
-    const signY = h + headH + 0.38, signZ = 0.06;
-    box(sw + 0.08, sw * (160 / 1024) + 0.08, 0.05, frameMat, 0, signY, signZ - 0.01, g);
-    plane(sw, sw * (160 / 1024), sign, 0, signY, signZ + 0.03, g);
+    if (!def.noSign) {
+      const sw = Math.min(Math.max(w + 0.3, 2.3), 3.8);
+      const signY = h + headH + 0.38;
+      box(sw + 0.08, sw * (160 / 1024) + 0.08, 0.05, frameMat, 0, signY, 0.05, g);
+      plane(sw, sw * (160 / 1024), textSign(def.sign, sw), 0, signY, 0.095, g);
+    }
 
-    const d = { space, kind, x: wallX, z: zc, open: 0, reach: kind === 'gate' ? 6.5 : 4, lamp: null };
+    const d = { space, kind, x: alongX ? at : mid, z: alongX ? mid : at, open: 0, reach: kind === 'gate' ? 6.5 : 4, lamp: null };
     if (kind === 'gate') {
       // секционные электрические ворота: полотно уезжает вверх, под перемычку
       const slats = canvasTexture(64, 128, (c, cw, ch) => {
@@ -163,23 +215,138 @@ export function buildPortals(scene, { buildCar }) {
         for (const { leaf, s } of pair) leaf.position.x = s * (w / 4 + k * (w / 2 - 0.12));
       };
     }
-    leaves.push(d);
-    hotspots.push({ type: 'portal', to, name: to === 'hall' ? `← ${label}` : label, pos: new THREE.Vector3(wallX + inward * 0.35, h + headH + 1.0, zc) });
+    doors.push(d);
+    if (def.noSpot) return;
+    const off = at + into * 0.35;
+    const spotY = h + headH + (def.noSign ? 0.45 : 1.0); // под крупной вывеской здания или над своей табличкой
+    const spot = { type: 'portal', door: def.id, name: target === 'hall' ? `← ${def.sign}` : def.sign, pos: new THREE.Vector3(alongX ? off : mid, spotY, alongX ? mid : off) };
+    if (space === 'service' || space === 'salon') spot.i18n = 'street';
+    hotspots.push(spot);
+  }
+  DOORS.forEach(doorway);
+
+  // ---------- Узкая улица: с запада стена Abozor, по бокам Toyota Service и Toyota Salon ----------
+  {
+    const g = groups.street;
+    const R = ROOMS.street, L = R.maxX - R.minX, D = R.maxZ - R.minZ, cx = (R.minX + R.maxX) / 2, cz = (R.minZ + R.maxZ) / 2;
+    const x0 = R.minX;
+
+    // небо общее с залом (вечер перекрашивает ту же картинку) — купол вокруг самой улицы
+    const sky = mesh(new THREE.SphereGeometry(90, 32, 16), new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }), cx, 0, cz, g);
+    sky.renderOrder = -1;
+
+    // земля: тротуарная плитка вокруг, асфальт посередине, бордюры и прерывистая разметка
+    const paving = T.pavingTexture();
+    paving.repeat.set(36, 36);
+    plane(130, 130, std(0xffffff, 0.9, 0, { map: paving }), cx, -0.05, cz, g, -Math.PI / 2);
+    const asphalt = T.asphaltTexture();
+    asphalt.repeat.set(9, 1.2);
+    plane(L, 5, std(0xffffff, 0.95, 0, { map: asphalt }), cx, 0, cz, g, -Math.PI / 2);
+    const walk = T.pavingTexture();
+    walk.repeat.set(12, 0.8);
+    const walkMat = std(0xd8d5cf, 0.9, 0, { map: walk });
+    for (const z of [R.minZ + 1, R.maxZ - 1]) box(L, 0.1, 2, walkMat, cx, 0.03, z, g);
+    const kerb = std(0xb9b6b0, 0.8);
+    for (const z of [R.minZ + 2.07, R.maxZ - 2.07]) box(L, 0.14, 0.14, kerb, cx, 0.05, z, g);
+    const paint = new THREE.MeshBasicMaterial({ color: 0xd9d9d6 });
+    for (let x = x0 + 2.5; x < R.maxX - 1.5; x += 3.2) plane(1.6, 0.14, paint, x, 0.012, cz, g, -Math.PI / 2);
+
+    // западный торец: снаружи восточная стена Abozor Premium
+    const clad = std(0x3d4146, 0.7, 0.2);
+    plane(D, 8.6, clad, x0, 4.3, cz, g, 0, Math.PI / 2);
+    box(0.14, 0.7, D, std(0xb9b6b0, 0.75), x0 + 0.09, 7.4, cz, g);
+    const word = T.wordmarkTexture({ size: 220, text: '#f2f2f0' });
+    plane(1.05 * word.aspect, 1.05, new THREE.MeshBasicMaterial({ map: word.texture, transparent: true }), x0 + 0.05, 6.2, cz, g, 0, Math.PI / 2);
+
+    // северная сторона: Toyota Service — серые панели, высокие окна, красная полоса, столбики у ворот
+    const zs = R.minZ;
+    plane(L, 6.6, std(0x9a9ea4, 0.85), cx, 3.3, zs, g);
+    const win = std(0x1d2a33, 0.08, 0.8, { envMap: skyEnv });
+    for (const x of [3.6, 7.2, 20, 23.6, 27.2, 30.8]) {
+      box(2.6, 1.2, 0.04, frameMat, x0 + x, 3.0, zs + 0.04, g);
+      plane(2.45, 1.05, win, x0 + x, 3.0, zs + 0.09, g);
+    }
+    plane(L, 0.16, std(TOYOTA_RED, 0.5), cx, 6.35, zs + 0.04, g);
+    plane(7, 7 * (160 / 1024), textSign('Toyota Service', 7), x0 + 13.2, 5.55, zs + 0.05, g);
+    const hazard = std(0xe0a526, 0.6);
+    for (const x of [10.55, 15.85]) {
+      box(0.2, 1.1, 0.2, hazard, x0 + x, 0.62, zs + 0.3, g);
+      solid(x0 + x, zs + 0.3, 0.12, 0.12, 1.2);
+    }
+
+    // южная сторона: Toyota Salon — витрина с машинами за стеклом, белый фриз с вывеской
+    const zn = R.maxZ, shopX0 = x0 + 3, shopX1 = R.maxX - 3, shopW = shopX1 - shopX0, shopC = (shopX0 + shopX1) / 2, depth = 5;
+    const room = std(0xe4e2de, 0.9, 0, { emissive: 0xfff6ea, emissiveIntensity: 0 });
+    const floor = std(0xc9c6c0, 0.25, 0.1, { emissive: 0xfff6ea, emissiveIntensity: 0 });
+    evening.push((k) => { room.emissiveIntensity = 0.45 * k; floor.emissiveIntensity = 0.25 * k; });
+    plane(shopW, depth, floor, shopC, 0.05, zn + depth / 2, g, -Math.PI / 2);
+    plane(shopW, 4.4, room, shopC, 2.2, zn + depth, g, 0, Math.PI);
+    plane(depth, 4.4, room, shopX0, 2.2, zn + depth / 2, g, 0, Math.PI / 2);
+    plane(depth, 4.4, room, shopX1, 2.2, zn + depth / 2, g, 0, -Math.PI / 2);
+    plane(shopW, depth, room, shopC, 4.38, zn + depth / 2, g, Math.PI / 2); // чуть ниже фриза, иначе грани рябят
+    plane(shopW, 0.25, std(TOYOTA_RED, 0.5), shopC, 3.3, zn + depth - 0.04, g, 0, Math.PI);
+    car(g, 'camry', '#7a1f24', 4.63, 1.78, x0 + 6.6, zn + 2.5, 1.95, { block: false });
+    car(g, 'camry', '#f2f2f0', 4.89, 1.84, x0 + 20.2, zn + 2.5, -1.95, { block: false });
+    car(g, 'bz4x', '#9fa3a8', 4.69, 1.86, x0 + 26.4, zn + 2.5, -1.2, { block: false });
+    const pane = std(0x9fb4c2, 0.05, 0.7, { transparent: true, opacity: 0.16, depthWrite: false, envMap: skyEnv });
+    plane(shopW, 4.4, pane, shopC, 2.2, zn + 0.04, g, 0, Math.PI);
+    for (let x = shopX0; x <= shopX1 + 0.01; x += 3) {
+      if (x > x0 + 11.4 && x < x0 + 15.0) continue; // здесь дверь
+      box(0.08, 4.4, 0.12, frameMat, x, 2.2, zn + 0.02, g);
+    }
+    const white = std(0xecebe7, 0.6);
+    for (const [a, b] of [[x0, shopX0], [shopX1, R.maxX]]) plane(b - a, 4.4, white, (a + b) / 2, 2.2, zn, g, 0, Math.PI);
+    box(L, 1.3, 0.24, white, cx, 5.05, zn + 0.02, g);
+    plane(L, 0.14, std(TOYOTA_RED, 0.5), cx, 4.3, zn - 0.13, g, 0, Math.PI);
+    plane(6.4, 6.4 * (160 / 1024), textSign('Toyota Salon', 6.4), x0 + 13.2, 5.05, zn - 0.13, g, 0, Math.PI);
+
+    // дальний конец улицы: низкий забор, за ним дома; дома есть и за обоими зданиями
+    box(0.25, 2.2, D, std(0x6b6e73, 0.85), R.maxX + 0.2, 1.1, cz, g);
+    const city = [
+      [R.maxX + 16, cz, 14, 18, 16, 3, '#c2b59f'],
+      [R.maxX + 10, cz - 22, 16, 24, 14, 2, '#d8d2c6'],
+      [R.maxX + 12, cz + 22, 16, 15, 14, 4, '#d6cdbd'],
+      [x0 + 10, zs - 16, 18, 16, 12, 1, '#cbbfa9'],
+      [x0 + 30, zs - 20, 14, 22, 12, 6, '#cfc6b6'],
+      [x0 + 8, zn + 20, 16, 20, 12, 5, '#bdb3a2'],
+      [x0 + 28, zn + 18, 20, 13, 12, 7, '#b8ada0'],
+    ];
+    for (const [x, z, w, h, d, seed, base] of city) {
+      const map = T.windowsTexture(seed, { base });
+      const lit = T.litWindowsTexture(seed);
+      map.repeat.set(w / 24, h / 48);
+      lit.repeat.set(w / 24, h / 48);
+      const m = std(0xffffff, 0.9, 0, { map, emissive: 0xffffff, emissiveMap: lit, emissiveIntensity: 0 });
+      evening.push((k) => { m.emissiveIntensity = 1.5 * k * k; });
+      box(w, h, d, m, x, h / 2, z, g);
+    }
+
+    // фонари: вечером горят
+    const head = new THREE.MeshBasicMaterial({ color: 0x9aa0a6, toneMapped: false });
+    const halo = new THREE.SpriteMaterial({ map: T.glowTexture(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    const day = new THREE.Color(0x9aa0a6), eve = new THREE.Color(2.6, 2.1, 1.5);
+    evening.push((k) => { head.color.lerpColors(day, eve, k); halo.opacity = 0.85 * k; });
+    for (const [x, z, s] of [[19, zs + 1.7, 1], [30, zs + 1.7, 1], [20.5, zn - 1.7, -1], [31.5, zn - 1.7, -1]]) {
+      box(0.1, 4.6, 0.1, frameMat, x0 + x, 2.3, z, g);
+      box(0.08, 0.08, 0.7, frameMat, x0 + x, 4.6, z + s * 0.35, g);
+      box(0.3, 0.08, 0.5, head, x0 + x, 4.54, z + s * 0.75, g);
+      const glow = new THREE.Sprite(halo);
+      glow.position.set(x0 + x, 4.5, z + s * 0.75);
+      glow.scale.set(2.2, 2.2, 1);
+      g.add(glow);
+      solid(x0 + x, z, 0.08, 0.08, 4.6);
+    }
+    // припаркованная машина у дальнего конца
+    car(g, 'camry', '#1b1d21', 4.89, 1.84, x0 + 29, zs + 3.1, Math.PI / 2, { sky: true });
   }
 
-  // Двери в зале
-  for (const p of PORTALS) doorway({ space: 'hall', to: p.id, kind: p.kind, wallX: HALL.maxX, inward: -1, z0: p.z0, z1: p.z1, h: p.h, label: p.title });
-
   // ---------- Помещения ----------
-  const solid = (x, z, hx, hz, h) => colliders.push({ type: 'box', x, z, hx, hz, rot: 0, h });
   const ledMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
   const ceilMat = std(0x1c1e22, 0.95);
 
-  function room(id, { floor, floorRough, wall }) {
+  function room(id, title, { floor, floorRough, wall }) {
     const R = ROOMS[id], W = R.maxX - R.minX, D = R.maxZ - R.minZ, cx = (R.minX + R.maxX) / 2, cz = (R.minZ + R.maxZ) / 2;
-    const g = (groups[id] = new THREE.Group());
-    g.visible = false;
-    scene.add(g);
+    const g = groups[id];
     const wallMat = std(wall, 0.92);
     plane(W, D, std(floor, floorRough, 0.15), cx, 0, cz, g, -Math.PI / 2);
     plane(W, R.H, wallMat, cx, R.H / 2, R.minZ, g);
@@ -188,44 +355,29 @@ export function buildPortals(scene, { buildCar }) {
     plane(D, R.H, wallMat, R.maxX, R.H / 2, cz, g, 0, -Math.PI / 2);
     plane(W, D, ceilMat, cx, R.H, cz, g, Math.PI / 2);
     for (let z = R.minZ + 2; z < R.maxZ - 1; z += 3.2) box(W - 3, 0.04, 0.14, ledMat, cx, R.H - 0.04, z, g);
-    const p = PORTALS.find((q) => q.id === id);
-    doorway({ space: id, to: 'hall', kind: p.kind, wallX: R.minX, inward: 1, z0: R.back.z0, z1: R.back.z1, h: R.back.h, label: 'Abozor Premium' });
     // большая вывеска на дальней стене
-    const sign = new THREE.MeshBasicMaterial({ map: T.textSignTexture(p.title.toUpperCase(), { w: 1024, h: 160, size: 86, spacing: 12 }) });
-    plane(8, 1.25, sign, R.maxX - 0.04, R.H - 1.3, cz, g, 0, -Math.PI / 2);
+    plane(8, 8 * (160 / 1024), textSign(title, 8, { size: 86, spacing: 12 }), R.maxX - 0.04, R.H - 1.3, cz, g, 0, -Math.PI / 2);
     return { g, R, cx, cz, W, D };
-  }
-
-  function car(g, id, hex, L, W, x, z, heading, y = 0) {
-    const spec = { type: 'sedan', style: 'generic', L, W, H: 1.45, colors: [{ hex }] };
-    const root = buildCar(spec);
-    root.position.set(x, y, z);
-    root.rotation.y = heading - Math.PI / 2;
-    g.add(root);
-    cars.push({ spec, root, model: id, sky: false });
-    // столкновение — прямоугольник по осям вокруг повёрнутой машины
-    const c = Math.abs(Math.sin(heading)), s = Math.abs(Math.cos(heading));
-    solid(x, z, (L * c + W * s) / 2, (L * s + W * c) / 2, 1.6 + y);
   }
 
   // Салон: светлый пол, красная полоса, три машины, стойка администратора
   {
-    const { g, R, cz, D } = room('salon', { floor: 0xc9c6c0, floorRough: 0.14, wall: 0xe4e2de });
-    plane(D, 0.3, std(0xc8102e, 0.5), R.maxX - 0.03, 2.55, cz, g, 0, -Math.PI / 2);
+    const { g, R, cz, D } = room('salon', 'Toyota Salon', { floor: 0xc9c6c0, floorRough: 0.14, wall: 0xe4e2de });
+    plane(D, 0.3, std(TOYOTA_RED, 0.5), R.maxX - 0.03, 2.55, cz, g, 0, -Math.PI / 2);
     car(g, 'camry', '#f2f2f0', 4.89, 1.84, R.minX + 8.6, -3.4, -1.15);
     car(g, 'bz4x', '#9fa3a8', 4.69, 1.86, R.minX + 8.6, -10.6, -1.95);
     car(g, 'camry', '#7a1f24', 4.63, 1.78, R.minX + 15.0, -7.0, -Math.PI / 2);
     const desk = std(0xf6f5f2, 0.4);
     box(2.4, 1.05, 0.8, desk, R.minX + 4.0, 0.525, R.minZ + 1.6, g);
-    box(2.42, 0.1, 0.82, std(0xc8102e, 0.45), R.minX + 4.0, 0.8, R.minZ + 1.6, g);
+    box(2.42, 0.1, 0.82, std(TOYOTA_RED, 0.45), R.minX + 4.0, 0.8, R.minZ + 1.6, g);
     solid(R.minX + 4.0, R.minZ + 1.6, 1.2, 0.4, 1.1);
   }
 
   // Сервис: серый пол, разметка постов, два подъёмника (на одном машина), шкафы с инструментом и стопки шин
   {
-    const { g, R } = room('service', { floor: 0x55585d, floorRough: 0.45, wall: 0x8e9298 });
+    const { g, R } = room('service', 'Toyota Service', { floor: 0x55585d, floorRough: 0.45, wall: 0x8e9298 });
     const yellow = new THREE.MeshBasicMaterial({ color: 0xd9a92b });
-    const post = std(0xc8102e, 0.5, 0.3);
+    const post = std(TOYOTA_RED, 0.5, 0.3);
     const steel = std(0x2a2c30, 0.4, 0.7);
     for (const z of [-4.4, -13.6]) {
       const x = R.minX + 10;
@@ -239,7 +391,7 @@ export function buildPortals(scene, { buildCar }) {
       for (const s of [-1, 1]) for (const e of [-1, 1]) box(1.5, 0.09, 0.14, steel, x + e * 0.75, armY, z + s * 0.75, g);
       for (const s of [-1, 1]) box(0.14, 0.09, 0.8, steel, x, armY, z + s * 1.05, g);
     }
-    car(g, 'camry', '#e9e9e7', 4.89, 1.84, R.minX + 10, -4.4, Math.PI / 2, 1.66);
+    car(g, 'camry', '#e9e9e7', 4.89, 1.84, R.minX + 10, -4.4, Math.PI / 2, { y: 1.66 });
     const cab = std(0xb5232c, 0.45, 0.35);
     for (let z = R.minZ + 2; z <= R.maxZ - 2; z += 1.5) {
       box(0.6, 1.1, 1.3, cab, R.maxX - 0.42, 0.55, z, g);
@@ -264,13 +416,16 @@ export function buildPortals(scene, { buildCar }) {
     hotspots,
     picks,
     cars,
-    doors: leaves,
-    // показывать только то помещение, где стоит посетитель (и проёмы зала — когда он в зале)
+    doors,
+    // показывать только то место, где стоит посетитель (и проёмы зала — когда он в зале)
     show(space) {
       for (const [id, g] of Object.entries(groups)) g.visible = id === space;
     },
+    setTime(k) {
+      for (const f of evening) f(k);
+    },
     update(dt, time, cam, space) {
-      for (const d of leaves) {
+      for (const d of doors) {
         if (d.space !== space) continue;
         const target = Math.hypot(cam.x - d.x, cam.z - d.z) < d.reach ? 1 : 0;
         const before = d.open;

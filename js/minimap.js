@@ -4,7 +4,7 @@
 //   Клик по машине — карточка; по подписи зоны — встать в зону и посмотреть на неё; по полу — перейти в эту точку.
 import * as THREE from 'three';
 import { HALL, ZONES } from './showroom.js';
-import { PORTALS } from './layout.js';
+import { DOORS } from './layout.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const deg = (r) => (r * 180) / Math.PI;
@@ -35,10 +35,10 @@ export function initMinimap({ root, getLang, cars, colliders, podium, camera, co
   el('path', { class: 'mm-glass', d: `M${HALL.minX} 0H${-door}M${door} 0H${HALL.maxX}` }, svg);
   el('path', { class: 'mm-door', d: `M${-door} 0H${door}` }, svg);
 
-  // Ворота и дверь в восточной стене: нажатие ведёт в Toyota Service или Toyota Salon.
-  for (const p of PORTALS) {
-    const r = el('rect', { class: 'mm-portal', x: HALL.maxX - 0.9, y: p.z0, width: 1.7, height: p.z1 - p.z0, rx: 0.3, 'data-portal': p.id }, svg);
-    el('title', {}, r).textContent = p.title;
+  // Ворота и дверь в восточной стене: нажатие ведёт на улицу, к Toyota Service или Toyota Salon.
+  for (const d of DOORS.filter((q) => q.space === 'hall')) {
+    const r = el('rect', { class: 'mm-portal', x: HALL.maxX - 0.9, y: d.from, width: 1.7, height: d.to - d.from, rx: 0.3, 'data-portal': d.id }, svg);
+    el('title', {}, r).textContent = d.sign;
   }
 
   // Мебель, колонны, подиум — всё, что в colliders помечено kind.

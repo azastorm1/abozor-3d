@@ -494,6 +494,7 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     podium,
     floor,
     setTime,
+    skyTex, // небо общее с улицей за восточной стеной: вечер перекрашивает его один раз
     deskPos: new THREE.Vector3(DESK.x, 1.5, DESK.z),
     update(dt, t, cam) {
       podium.rotation.y += dt * 0.12;
