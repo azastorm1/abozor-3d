@@ -23,7 +23,13 @@ const touch = matchMedia('(pointer: coarse)').matches;
 const mobile = touch || Math.min(innerWidth, innerHeight) < 600;
 document.body.classList.toggle('touch', touch);
 
-let lang = localStorage.getItem('abozor-lang') === 'ru' ? 'ru' : 'uz';
+const storage = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k,v) { try { localStorage.setItem(k,v); } catch {} } };
+let lang = storage.get('abozor-lang') === 'ru' ? 'ru' : 'uz';
+const bi = (ru, uz) => lang === 'ru' ? ru : uz;
+let pendingCar = -1;
+let favorites = new Set();
+try { const saved = JSON.parse(storage.get('abozor-favorites') || '[]'); if (Array.isArray(saved)) favorites = new Set(saved.filter(Number.isInteger)); } catch {}
+let onlyFavorites = false;
 const t = (k) => I18N[lang][k] ?? k;
 // Поле данных может быть строкой или { uz, ru }.
 const loc = (v) => (v && typeof v === 'object' ? v[lang] : v);
@@ -351,6 +357,7 @@ function swapIn(root, built, extra = {}) {
     old.traverse((n) => n.geometry?.dispose());
   }
   root.add(built.group);
+  root.motion=built.motion;
   reflection?.invalidate();
   Object.assign(root.userData, { paints: built.paints, lowers: built.lowers, paint: built.paints[0] || root.userData.paint }, extra);
 }
@@ -377,6 +384,7 @@ async function loadModels() {
         const built = buildModelCar(src, o.spec, { color: o.spec.colors[o.colorIndex] });
         await warm(built.group);
         swapIn(o.root, built);
+        if(state==='card' && carObjs[current]===o) doorControl(o.root);
         const i = carObjs.indexOf(o);
         setCarColor(o.root, o.spec.colors[o.colorIndex]);
         setupTwoTone(o.root, o.spec.podium ? 0.16 : 0);
@@ -575,7 +583,8 @@ function viewpoint(i) {
 }
 
 function openCar(i, { done } = {}) {
-  if (state === 'intro' || state === 'entering') return;
+  if (!Number.isInteger(i) || !carObjs[i]) return;
+  if (state === 'intro' || state === 'entering') { pendingCar = i; closeDrawer(); if (state === 'intro') enter(); return; }
   if (state === 'drive') endDrive();
   if (space !== 'hall') return warp('hall', () => openCar(i, { done })); // машины с карточками — только в зале
   if (i !== current) sound?.stopEngine();
@@ -914,8 +923,16 @@ function timeTip() {
   }
 }
 
+function doorControl(root,toggle=false){
+  const button=$('[data-act="doors"]');
+  button.hidden=!root.motion?.doors;
+  if(toggle && !button.hidden) root.doorsOpen=!root.doorsOpen;
+  button.setAttribute('aria-pressed',String(!!root.doorsOpen));
+  button.textContent=root.doorsOpen?bi('Закрыть двери','Eshiklarni yopish'):bi('Открыть двери','Eshiklarni ochish');
+}
 function renderCard() {
   if (current < 0) return;
+  doorControl(carObjs[current].root);
   const o = carObjs[current], s = o.spec, c = s.colors[o.colorIndex];
   const card = $('#card');
   $('.card-brand', card).textContent = s.brand;
@@ -939,6 +956,10 @@ function renderCard() {
     .join('');
   $('.color-name', card).textContent = `${t('color')}: ${c.name[lang]}`;
   $('.card-price', card).textContent = t('price');
+  const fav = $('[data-act="favorite"]', card);
+  fav.textContent = favorites.has(current) ? bi('★ В избранном', '★ Saralangan') : bi('☆ В избранное', '☆ Saralash');
+  fav.setAttribute('aria-pressed', String(favorites.has(current)));
+  $('.spec-note', card).textContent = bi('Характеристики примерные · демонстрация', 'Xususiyatlar taxminiy · namoyish');
   $('[data-act="back"]', card).textContent = t('back');
   $('[data-act="next"]', card).textContent = t('next');
   $('[data-act="cta"]', card).textContent = t('cta');
@@ -973,7 +994,7 @@ async function buildDriveCar(i) {
   const m = (await loadManifest()).find((x) => x.id === id);
   if (m) {
     try {
-      const src = await loadGLB((mobile || lowQuality) && m.lo ? m.lo : m.file);
+      const src = await loadGLB(new URLSearchParams(location.search).has('lo') && m.lo ? m.lo : m.file);
       swapIn(root, buildModelCar(src, o.spec, { color: o.spec.colors[o.colorIndex] }));
     } catch (e) { console.warn('3D-модель для тест-драйва не загрузилась:', id, e); }
   }
@@ -1038,13 +1059,20 @@ async function stopDrive() {
 }
 
 // ---------- Окна ----------
+let modalFocus;
 function openModal(html) {
+  modalFocus = document.activeElement;
+  $('#modal').inert = false;
+  controls?.keys.clear();
   $('#modal .modal-body').innerHTML = html;
   $('#modal').classList.add('show');
   $('#modal .modal-close').setAttribute('aria-label', t('close'));
+  $('#modal .modal-close').focus();
 }
 function closeModal() {
   $('#modal').classList.remove('show');
+  $('#modal').inert = true;
+  modalFocus?.focus();
 }
 
 function openContact(carName) {
@@ -1088,20 +1116,30 @@ function toast(msg) {
 
 function openDrawer() {
   const list = $('#carlist ul');
+  const q = $('#car-search').value.trim().toLocaleLowerCase();
+  let count = 0;
   // Сначала восемь главных (их номера 1–8 работают и как клавиши), потом остальные машины зала.
   list.innerHTML = carObjs
     .map((o, i) => {
       const s = o.spec;
-      const sep = i === CARS.length ? `<li class="sep">${esc(t('alsoInHall'))}</li>` : '';
+      if ((onlyFavorites && !favorites.has(i)) || (q && !`${s.brand} ${s.model} ${loc(s.body)}`.toLocaleLowerCase().includes(q))) return '';
+      count++;
+      const sep = !q && !onlyFavorites && i === CARS.length ? `<li class="sep">${esc(t('alsoInHall'))}</li>` : '';
       const dot = `<i class="cdot" style="background:${esc(s.colors[o.colorIndex].hex)}"></i>`;
       const on = state === 'card' && i === current ? ' class="on"' : '';
       return `${sep}<li><button data-i="${i}"${on}><span class="n">${i + 1}</span><span class="nm"><b>${esc(s.brand)}</b> ${esc(s.model)}</span><span class="bd">${dot}${esc(loc(s.body))}</span></button></li>`;
     })
     .join('');
+  $('#car-count').textContent = `${count} / ${carObjs.length}`;
+  if (!count) list.innerHTML = `<li class="sep">${esc(bi('Ничего не найдено', 'Hech narsa topilmadi'))}</li>`;
+  $('#carlist').inert = false;
+  $('#btn-cars').setAttribute('aria-expanded', 'true');
   $('#carlist').classList.add('show');
 }
 function closeDrawer() {
   $('#carlist').classList.remove('show');
+  $('#carlist').inert = true;
+  $('#btn-cars').setAttribute('aria-expanded', 'false');
 }
 
 function toggleFullscreen() {
@@ -1123,11 +1161,15 @@ function enter() {
       tour.touch();
       // На компьютере схема сразу открыта, на телефоне — по кнопке.
       if (!mobile && innerWidth >= 900) setMap(true);
+      if (pendingCar >= 0) { const i = pendingCar; pendingCar = -1; openCar(i); }
     });
   });
 }
 
 function buildUI() {
+  $('#car-search').addEventListener('input', openDrawer);
+  $('#fav-filter').addEventListener('click', () => { onlyFavorites = !onlyFavorites; $('#fav-filter').setAttribute('aria-pressed', String(onlyFavorites)); openDrawer(); });
+  $('#car-search').addEventListener('focus', () => controls.keys.clear());
   $$('.logo-slot').forEach((el) => (el.innerHTML = logoSVG()));
   $('#btn-enter').addEventListener('click', enter);
   $('#btn-about').addEventListener('click', openAbout);
@@ -1138,8 +1180,7 @@ function buildUI() {
   $('#carlist').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-i]');
     if (b) {
-      if (state === 'intro') enter();
-      else openCar(+b.dataset.i);
+      openCar(+b.dataset.i);
     }
     if (e.target.closest('.drawer-close')) closeDrawer();
   });
@@ -1155,6 +1196,7 @@ function buildUI() {
       return;
     }
     const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'favorite' && current >= 0) { favorites.has(current) ? favorites.delete(current) : favorites.add(current); storage.set('abozor-favorites', JSON.stringify([...favorites])); renderCard(); }
     if (act === 'back') closeCard();
     if (act === 'next') openCar((current + 1) % carObjs.length);
     if (act === 'cta') {
@@ -1163,6 +1205,7 @@ function buildUI() {
     }
     if (act === 'engine') sound.engineToggle(carObjs[current].spec.sound).then(syncSound);
     if (act === 'ar') startAR(current);
+    if (act === 'doors') doorControl(carObjs[current].root,true);
     if (act === 'drive') startDrive(current);
   });
   $('#drive-ui').addEventListener('click', (e) => {
@@ -1178,7 +1221,12 @@ function buildUI() {
   });
 
   addEventListener('keydown', (e) => {
-    if (e.target.closest && e.target.closest('input, textarea')) return;
+    if ($('#modal').classList.contains('show')) {
+      if (e.code === 'Escape') closeModal();
+      if (e.code === 'Tab') { const items = $$('#modal button:not(:disabled), #modal a[href]'); const first = items[0], last = items.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); } }
+      return;
+    }
+    if (e.code !== 'Escape' && e.target.closest && e.target.closest('input, textarea, select, button, a')) return;
     if (state === 'drive') { // руль и педали слушает drive.js, здесь только общее
       if (e.code === 'Escape') stopDrive();
       else if (e.code === 'KeyF') toggleFullscreen();
@@ -1197,6 +1245,10 @@ function buildUI() {
     if (e.code === 'KeyO') return setSound(!sound.enabled);
     if (state === 'intro' && (e.code === 'Enter' || e.code === 'Space')) return enter();
     if (state !== 'walk' && state !== 'card') return;
+    if (state==='card' && e.code==='KeyH' && !e.repeat) {
+      const root=carObjs[current].root;
+      doorControl(root,true);
+    }
     if (e.code === 'KeyM') return setMap(!minimap.open);
     if (e.code === 'KeyT') return tour.toggle();
     const d = /^(Digit|Numpad)([1-9])$/.exec(e.code);
@@ -1207,12 +1259,15 @@ function buildUI() {
 
 function setLang(l) {
   lang = l;
-  localStorage.setItem('abozor-lang', l);
+  storage.set('abozor-lang', l);
   applyLang();
 }
 
 function applyLang() {
   document.documentElement.lang = lang;
+  $('#car-search').placeholder = bi('Марка или модель…', 'Marka yoki model…');
+  $('#car-search').setAttribute('aria-label', $('#car-search').placeholder);
+  $('#fav-filter').textContent = bi('★ Избранное', '★ Saralangan');
   $$('[data-i18n]').forEach((el) => (el.textContent = t(el.dataset.i18n)));
   $$('[data-lang]').forEach((b) => b.classList.toggle('on', b.dataset.lang === lang));
   $('#btn-fs').setAttribute('aria-label', t('fullscreen'));
@@ -1310,6 +1365,7 @@ const governor = (() => {
 const clock = new THREE.Clock();
 let lastFrameAt = performance.now();
 function loop() {
+  if (document.hidden) { clock.getDelta(); lastFrameAt = performance.now(); return; }
   const nowMs = performance.now();
   governor.frame(nowMs - lastFrameAt);
   lastFrameAt = nowMs;
@@ -1320,6 +1376,10 @@ function loop() {
     controls.lookAt(FACADE);
   }
   if (state === 'card' && controls.moving && !controls.tween) closeCard();
+  for(const [i,{root}] of carObjs.entries()){
+    if(state!=='card' || current!==i) root.doorsOpen=false;
+    if(root.motion?.display(dt,root.doorsOpen?1:0)) reflection?.invalidate();
+  }
   controls.update(dt);
   walkThrough();
   portals.update(dt, time, camera.position, space);

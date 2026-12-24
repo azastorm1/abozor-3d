@@ -1,3 +1,4 @@
+import { rigCar } from './motion.js';
 // Настоящие 3D-модели машин (GLB из models/). Пока модель грузится или если файла нет,
 // в салоне стоит процедурная машина из cars.js — сайт работает в любом случае.
 import * as THREE from 'three';
@@ -21,6 +22,11 @@ export function loadManifest() {
 
 const cache = new Map();
 export function loadGLB(url) {
+  if (/\/(ghost|x7|corniche|e9)(\.lo)?\.glb$/.test(url)) {
+    const original=url;
+    url=url.replace(/(\.lo)?\.glb$/,'.rig$1.glb');
+    if (!cache.has(url)) cache.set(url,loader.loadAsync(url).catch(()=>loader.loadAsync(original)).then(g=>g.scene));
+  }
   if (!cache.has(url)) cache.set(url, loader.loadAsync(url).then((g) => g.scene));
   return cache.get(url);
 }
@@ -44,7 +50,8 @@ let tint = null;
 function windowGlass() {
   tint ??= new THREE.MeshPhysicalMaterial({
     name: 'window-glass',
-    color: 0x0b0d11, metalness: 0, roughness: 0.03, transparent: true, opacity: 0.78,
+    color: 0x303941, metalness: 0, roughness: 0.065, transparent: true, opacity: 0.48,
+    ior: 1.52, clearcoat: 0.65, clearcoatRoughness: 0.06,
     depthWrite: false, envMapIntensity: 1.6, side: THREE.DoubleSide,
     forceSinglePass: true, // иначе three.js рисует двусторонние прозрачные материалы в два прохода и каждый кадр пересобирает программу
   });
@@ -54,7 +61,7 @@ function windowGlass() {
 // Стекло с преломлением (transmission) в three.js требует отдельного прохода рендера —
 // для восьми машин это слишком дорого, поэтому делаем обычную прозрачность.
 function isGlass(m) {
-  return m.transmission > 0 || GLASS.test(m.name) || (m.transparent && m.opacity < 0.95);
+  return m.transmission > 0 || (GLASS.test(m.name) && !/trim|surround|surr|plastic|chrome|norm/i.test(m.name)) || (m.transparent && m.opacity < 0.95 && !m.alphaTest);
 }
 
 // src — сцена из GLB; spec — машина из data.js. spec.glb — настройки модели:
@@ -94,10 +101,12 @@ export function buildModelCar(src, spec, opts = {}) {
   const convert0 = (m) => {
     if (paintRe?.test(m.name)) {
       if (!paints.has(m)) {
-        const p = paintMaterial(color0);
+        const p = paintMaterial(color0, cfg.soft ?? 0);
         p.name = 'paint:' + m.name;
         p.userData.paint = true;
         if (cfg.paintMap) p.map = m.map;
+        p.aoMap = m.aoMap;
+        p.aoMapIntensity = m.aoMapIntensity ?? 1;
         // Карту нормалей краски (металлик-«зерно», вмятины) не берём: на гладком лаке она даёт рябь.
         if (cfg.paintNormal && m.normalMap) {
           p.normalMap = m.normalMap;
@@ -110,14 +119,24 @@ export function buildModelCar(src, spec, opts = {}) {
     }
     if (isGlass(m)) {
       if (!LENS.test(m.name) && !lensRe?.test(m.name)) {
-        const g = windowGlass();
-        return opts.envMap ? Object.assign(g.clone(), { envMap: opts.envMap }) : g;
+        if (!cloned.has(m)) {
+          const g = windowGlass().clone();
+          if (opts.envMap) g.envMap = opts.envMap;
+          cloned.set(m, g);
+        }
+        return cloned.get(m);
       }
       if (!cloned.has(m)) {
         const c = m.clone();
         c.transmission = 0;
         c.transparent = true;
-        c.opacity = Math.min(m.opacity, 0.35);
+        c.opacity = Math.min(m.opacity, 0.28);
+        if(c.isMeshStandardMaterial){
+          c.roughness=0.075;
+          c.metalness=0;
+          c.envMapIntensity=1.35;
+          if(opts.envMap) c.envMap=opts.envMap;
+        }
         c.depthWrite = false;
         c.forceSinglePass = true;
         cloned.set(m, c);
@@ -128,7 +147,20 @@ export function buildModelCar(src, spec, opts = {}) {
       if (!cloned.has(m)) cloned.set(m, Object.assign(m.clone(), { transmission: 0 }));
       return cloned.get(m);
     }
-    if (opts.envMap && !cloned.has(m)) cloned.set(m, Object.assign(m.clone(), { envMap: opts.envMap }));
+    if (!cloned.has(m) && (opts.envMap || /tire|tyre|rubber|chrome|leather|alcantara|fabric|carpet|wood|rim|brake.?disc/i.test(m.name))) {
+      const c = m.clone();
+      if (opts.envMap) c.envMap = opts.envMap;
+      if (c.isMeshStandardMaterial) {
+        if (/leather|alcantara|fabric|carpet|wood/i.test(m.name)){
+          c.metalness=0;
+          if(!c.roughnessMap) c.roughness=/wood/i.test(m.name)?0.34:/leather/i.test(m.name)?0.58:0.91;
+        }
+        else if (/tire|tyre|rubber/i.test(m.name)) { c.metalness = 0; c.roughness = 0.88; }
+        else if (/chrome/i.test(m.name) && !/black|window/i.test(m.name)) { c.metalness = 0.95; c.roughness = 0.17; }
+        else if (/rim|brake.?disc/i.test(m.name)) { c.metalness = 0.8; c.roughness = 0.32; }
+      }
+      cloned.set(m, c);
+    }
     return cloned.get(m) || m;
   };
 
@@ -154,14 +186,18 @@ export function buildModelCar(src, spec, opts = {}) {
     scene.traverse((o) => o.isMesh && [...paints.values()].includes(o.material) && meshes.push(o));
     for (const o of meshes) {
       if (!lowerOf.has(o.material)) {
-        const l = paintMaterial({ ...color0, hex: color0.lower || color0.hex });
+        const l = paintMaterial({ ...color0, hex: color0.lower || color0.hex }, cfg.soft ?? 0);
         l.normalMap = o.material.normalMap;
+        l.aoMap = o.material.aoMap;
+        l.aoMapIntensity = o.material.aoMapIntensity;
+        l.envMap = o.material.envMap;
         l.normalScale.copy(o.material.normalScale);
         lowerOf.set(o.material, l);
         lowers.push(l);
       }
       const copy = new THREE.Mesh(o.geometry, lowerOf.get(o.material));
       copy.position.copy(o.position); copy.quaternion.copy(o.quaternion); copy.scale.copy(o.scale);
+      copy.userData.motion=o.userData.motion;
       o.parent.add(copy);
     }
   }
@@ -186,5 +222,5 @@ export function buildModelCar(src, spec, opts = {}) {
     o.matrixAutoUpdate = false;
     if (o.isMesh) o.frustumCulled = true;
   });
-  return { group, paints: [...paints.values()], lowers };
+  return { group, motion: rigCar(group,spec), paints: [...paints.values()], lowers };
 }

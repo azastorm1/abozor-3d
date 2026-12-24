@@ -28,12 +28,13 @@ export class WalkControls {
   _keys() {
     const typing = (e) => e.target && e.target.closest && e.target.closest('input, textarea, select');
     window.addEventListener('keydown', (e) => {
-      if (typing(e)) return;
+      if (typing(e) || document.querySelector('#modal.show')) return;
       this.keys.add(e.code);
       if (e.code.startsWith('Arrow') && this.enabled) e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
+    document.addEventListener('visibilitychange', () => this.keys.clear());
   }
 
   _pointer() {

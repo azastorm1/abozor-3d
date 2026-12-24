@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import * as T from './textures.js';
+import { buildFurniture, firRadius } from './furniture.js';
 import { HALL, COLUMNS, ZONES, VIP, OFFICE_ROOMS, OFFICE_DEPTH, SHUTTER, ISLAND, DESK, TREE, FURNITURE } from './layout.js';
 
 export { HALL };
@@ -19,6 +20,7 @@ const FloorShader = {
     repeat: { value: new THREE.Vector2(8, 4.7) },
     baseMul: { value: 0.46 },
     reflMul: { value: 0.36 },
+    blur: { value: 3.2 }, // смещение уровня мипмапа: чем больше, тем мягче отражение
   },
   vertexShader: /* glsl */ `
     uniform mat4 textureMatrix;
@@ -39,6 +41,7 @@ const FloorShader = {
     uniform vec2 repeat;
     uniform float baseMul;
     uniform float reflMul;
+    uniform float blur;
     varying vec4 vUv;
     varying vec2 vUv2;
     #include <logdepthbuf_pars_fragment>
@@ -50,7 +53,7 @@ const FloorShader = {
       float ws = 0.0;
       for (int i = -4; i <= 4; i++) {
         float w = 1.0 - abs(float(i)) / 5.0;
-        r += texture2D(tDiffuse, uv + vec2(float(i) * 0.0006, float(i) * 0.0032)).rgb * w;
+        r += texture2D(tDiffuse, uv + vec2(float(i) * 0.0009, float(i) * 0.0036), blur).rgb * w;
         ws += w;
       }
       r /= ws;
@@ -69,8 +72,8 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
 
   const std = (color, rough = 0.85, metal = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
   const mat = {
-    wall: std(0x4a4d52, 0.9),
-    wallDark: std(0x2c2e32, 0.85),
+    wall: std(0x4a4d52, 0.9, 0, { map: T.plasterTexture({ base: [244, 244, 242], strength: 0.06, seed: 41 }) }),
+    wallDark: std(0x2c2e32, 0.85, 0, { map: T.plasterTexture({ base: [244, 244, 242], strength: 0.05, seed: 43 }) }),
     ceiling: std(0x141518, 0.95),
     beam: std(0x1b1c1f, 0.6, 0.4),
     column: std(0x3b3e43, 0.7),
@@ -82,7 +85,7 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     glassOut: new THREE.MeshStandardMaterial({ color: 0x1d2a33, metalness: 0.9, roughness: 0.04, transparent: true, opacity: 0.38, depthWrite: false, envMap: skyEnv, envMapIntensity: 1.2 }),
     glassIn: new THREE.MeshStandardMaterial({ color: 0x9aa8b3, metalness: 0.5, roughness: 0.05, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.BackSide }),
     glassOffice: new THREE.MeshStandardMaterial({ color: 0xa8b4bd, metalness: 0.4, roughness: 0.05, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
-    sofa: std(0xe9e6e0, 0.95),
+    sofa: std(0xefece6, 0.95, 0, { map: T.fabricTexture({ base: [240, 236, 230], seed: 66, size: 256, coarse: 3, fuzz: 0.09 }) }),
     deskTop: std(0xf4f4f2, 0.35),
     desk: std(0x1a1b1e, 0.45, 0.3),
     plant: std(0x2f5a32, 0.9),
@@ -93,6 +96,9 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     roof: std(0x2a2c30, 0.9),
   };
 
+  mat.wall.map.repeat.set(12, 1.5); // большие облака краски на стене: плитка ~5 м
+  mat.wallDark.map.repeat.set(1.5, 1);
+  for (const m of [mat.wall, mat.wallDark]) m.map.wrapS = m.map.wrapT = THREE.RepeatWrapping;
   const mesh = (geo, m, x = 0, y = 0, z = 0, parent = group) => {
     const o = new THREE.Mesh(geo, m);
     o.position.set(x, y, z);
@@ -118,6 +124,10 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     shader: FloorShader, textureWidth: rw, textureHeight: rh, clipBias: 0.003, color: 0xffffff, multisample: mobile ? 0 : 4,
   });
   floor.material.uniforms.tMap.value = T.concreteTexture();
+  // Мипмапы отражения: размытие берётся из них, а не из девяти отдельных выборок — без «ёлочки» из тонких линий ламп.
+  const floorRT = floor.getRenderTarget();
+  floorRT.texture.generateMipmaps = true;
+  floorRT.texture.minFilter = THREE.LinearMipmapLinearFilter;
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(cx, 0, cz);
   group.add(floor);
@@ -247,11 +257,6 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     box(len + 0.1, 0.6, OFFICE_DEPTH + 0.1, mat.wallDark, xc, 3.6, zm);
     planeAt(len, 3.3, mat.glassOffice, xc, 1.65, z1);
     planeAt(3.2, 0.4, officeSign, xc, 3.6, z1 + 0.12);
-    box(1.8, 0.75, 0.9, mat.deskTop, xc, 0.375, minZ + 1.5);
-    box(0.6, 0.4, 0.06, mat.desk, xc, 0.98, minZ + 1.2);
-    box(0.55, 0.9, 0.55, mat.desk, xc, 0.45, minZ + 2.5);
-    mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.5, 20), mat.pot, x1 - 0.5, 0.25, minZ + 0.5);
-    mesh(new THREE.SphereGeometry(0.45, 16, 12), mat.plant, x1 - 0.5, 0.85, minZ + 0.5);
   }
   const rooms = FURNITURE.find((f) => f[0] === 'кабинеты');
   solid(rooms[1], rooms[2], rooms[3], rooms[4], 0, { h: 3.9, kind: 'offices' });
@@ -283,9 +288,6 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   const desk = new THREE.Group();
   desk.position.set(DESK.x, 0, DESK.z);
   group.add(desk);
-  box(1.8, 1.05, 1.1, mat.desk, 0, 0.525, 0, desk);
-  box(1.9, 0.05, 1.2, mat.deskTop, 0, 1.075, 0, desk);
-  box(0.6, 0.36, 0.04, mat.frame, 0.4, 1.3, -0.2, desk);
   const deskSign = new THREE.MeshBasicMaterial({ map: T.wordmarkTexture({ size: 120, text: '#e9e9e7' }).texture, transparent: true });
   const ds = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.22), deskSign);
   ds.position.set(0, 0.62, 0.556);
@@ -295,29 +297,28 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   const tree = new THREE.Group();
   tree.position.set(TREE.x, 0, TREE.z);
   group.add(tree);
-  const needles = std(0x1f4d2b, 0.95);
-  mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.5, 10), mat.desk, 0, 0.25, 0, tree);
-  [[1.15, 1.4, 0.45], [0.9, 1.3, 1.25], [0.62, 1.2, 2.05], [0.34, 0.9, 2.75]].forEach(([r, h, y]) => mesh(new THREE.ConeGeometry(r, h, 14), needles, 0, y + h / 2, 0, tree));
   // огоньки и шары одним проходом отрисовки каждый
-  const bulbs = (count, color, size, basic) => {
+  const bulbs = (count, color, size, basic, seed) => {
     const im = new THREE.InstancedMesh(new THREE.SphereGeometry(size, 6, 5), basic ? new THREE.MeshBasicMaterial({ color, toneMapped: false }) : std(color, 0.35, 0.6), count);
     const m = new THREE.Matrix4();
+    // высота и угол независимы (у «золотого угла» угол зависит от номера, и всё выстраивалось в одну спираль)
+    const hash = (n) => { const x = Math.sin(n * 12.9898 + seed * 78.233) * 43758.5453; return x - Math.floor(x); };
     for (let i = 0; i < count; i++) {
-      const t = (i * 0.6180339) % 1, a = i * 2.399;
-      const y = 0.7 + t * 2.2, r = (1 - (y - 0.45) / 2.6) * 1.0 * 0.92;
+      const t = hash(i * 2 + 1), a = hash(i * 2 + 2) * Math.PI * 2;
+      const y = 0.7 + t * 2.4, r = firRadius(y) + 0.03;
       im.setMatrixAt(i, m.makeTranslation(Math.cos(a) * r, y, Math.sin(a) * r));
     }
     tree.add(im);
   };
-  bulbs(46, 0xffd98a, 0.045, true);
-  bulbs(24, 0xc9a24a, 0.07, false);
-  bulbs(14, 0xa3252f, 0.07, false);
+  bulbs(46, 0xffd98a, 0.045, true, 1);
+  bulbs(24, 0xc9a24a, 0.07, false, 2);
+  bulbs(14, 0xa3252f, 0.07, false, 3);
 
   // ---------- Лаунж-остров: клумба с растениями, белая изогнутая скамья и круглый жёлтый ковёр ----------
   const island = new THREE.Group();
   island.position.set(ISLAND.x, 0, ISLAND.z);
   group.add(island);
-  const rug = mesh(new THREE.CircleGeometry(2.4, 48), std(0xd6b84a, 1), 0.9, 0.014, 0.7, island);
+  const rug = mesh(new THREE.CircleGeometry(2.4, 64), std(0xffffff, 1, 0, { map: T.rugTexture() }), 0.9, 0.014, 0.7, island);
   rug.rotation.x = -Math.PI / 2;
   const bench = new THREE.Shape();
   const r0 = 1.55, r1 = 2.35, a0 = Math.PI * 1.08, a1 = Math.PI * 1.92;
@@ -326,16 +327,25 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   bench.closePath();
   const benchGeo = new THREE.ExtrudeGeometry(bench, { depth: 0.36, bevelEnabled: true, bevelThickness: 0.07, bevelSize: 0.07, bevelSegments: 3, curveSegments: 28 });
   benchGeo.rotateX(-Math.PI / 2); // дуга ложится на пол (её нижняя половина оказывается со стороны зала), толщина идёт вверх
+  mat.sofa.map.wrapS = mat.sofa.map.wrapT = THREE.RepeatWrapping;
+  mat.sofa.map.repeat.set(2.2, 2.2); // у выдавленной скамьи UV в метрах: плитка ~0,45 м
   mesh(benchGeo, mat.sofa, 0, 0.07, 0, island);
-  mesh(new THREE.BoxGeometry(2.4, 0.5, 0.9), mat.pot, 0, 0.25, -0.1, island);
-  for (const [dx, dy, dz, r] of [[-0.7, 1.35, -0.15, 0.55], [0.1, 1.7, -0.2, 0.62], [0.8, 1.3, -0.05, 0.5], [0, 1.1, 0.15, 0.45]]) mesh(new THREE.SphereGeometry(r, 14, 11), mat.plant, dx, dy, dz, island);
   solid(ISLAND.x, ISLAND.z, 3.1, 2.3, 0, { h: 2.0, kind: 'lounge' });
+
+  // Мебель кабинетов, стойки, ёлки и клумбы лаунжа (одним проходом на материал; см. furniture.js)
+  buildFurniture({ group, mobile, minZ, OFFICE_ROOMS, OFFICE_DEPTH, DESK, TREE, ISLAND });
 
   // ---------- Уголок классики: панно, деревянный пол, LED-рамка ----------
   const wood = T.woodTexture();
   wood.repeat.set(2.0, 2.8);
-  box(8, 0.02, 11.6, new THREE.MeshStandardMaterial({ map: wood, roughness: 0.55 }), -20, 0.01, minZ + 5.8);
-  const mural = new THREE.MeshBasicMaterial({ map: T.muralTexture(), color: 0xeeeeee });
+  box(8, 0.012, 11.6, new THREE.MeshStandardMaterial({ map: wood, roughness: 0.55 }), -20, 0.006, minZ + 5.8); // верх ниже тени машины (0,02): иначе полосы
+  // Роспись рисуется на холсте ~0,2 с (на телефоне до 0,9 с): не держим ею загрузку, дорисовываем в простое, пока стоит тёплая заливка.
+  const mural = new THREE.MeshBasicMaterial({ color: 0x7d5f46 });
+  const paintMural = () => { mural.map = T.paintedMuralTexture(mobile ? 1536 : 3072); mural.color.set(0xeeeeee); mural.needsUpdate = true; };
+  const whenIdle = () => (window.requestIdleCallback ? requestIdleCallback(paintMural, { timeout: 2500 }) : setTimeout(paintMural, 800));
+  const loaderEl = document.getElementById('loader');
+  if (!loaderEl || loaderEl.classList.contains('done')) whenIdle();
+  else new MutationObserver((_, o) => { if (loaderEl.classList.contains('done')) { o.disconnect(); whenIdle(); } }).observe(loaderEl, { attributes: true, attributeFilter: ['class'] });
   planeAt(10.6, 4.7, mural, minX + 0.03, 2.65, minZ + 5.8, 0, Math.PI / 2);
   box(8.6, 0.6, 0.6, mat.wallDark, -20, H - 0.3, minZ + 11.6);
   box(0.6, 0.6, 11.6, mat.wallDark, -16, H - 0.3, minZ + 5.8);
@@ -510,9 +520,9 @@ function mirrorX(fn) {
 
 // Карта окружения для отражений внутри зала: тёмная коробка с полосами света,
 // светлым витражом и белой VIP-стеной — машины отражают именно это.
-export function buildInteriorEnv(renderer, night = false) {
+export function buildInteriorEnv(renderer, night = false, style = 'long') {
   const s = new THREE.Scene();
-  const room = new THREE.Mesh(new THREE.BoxGeometry(48, 6, 28), new THREE.MeshBasicMaterial({ color: 0x1d1f23, side: THREE.BackSide }));
+  const room = new THREE.Mesh(new THREE.BoxGeometry(48, 6, 28), new THREE.MeshBasicMaterial({ color: style === 'long' ? 0x34373c : 0x1d1f23, side: THREE.BackSide }));
   room.position.y = 1.5;
   s.add(room);
   const floorM = new THREE.Mesh(new THREE.PlaneGeometry(48, 28), new THREE.MeshBasicMaterial({ color: 0x4d4b48 }));
@@ -520,13 +530,25 @@ export function buildInteriorEnv(renderer, night = false) {
   floorM.position.y = -1.45;
   s.add(floorM);
   const bright = (k) => new THREE.MeshBasicMaterial({ color: new THREE.Color(k, k, k) });
-  const strip = bright(9);
-  const g = new THREE.BoxGeometry(0.16, 0.05, 2.0);
-  for (let z = -13; z <= 13; z += 2.2) {
-    for (let x = -22; x <= 22; x += 2.8) {
-      const m = new THREE.Mesh(g, strip);
-      m.position.set(x + (Math.round(z) % 2) * 1.4, 4.45, z);
-      m.rotation.y = 0.62;
+  if (style === 'grid') {
+    const strip = bright(9);
+    const g = new THREE.BoxGeometry(0.16, 0.05, 2.0);
+    for (let z = -13; z <= 13; z += 2.2) {
+      for (let x = -22; x <= 22; x += 2.8) {
+        const m = new THREE.Mesh(g, strip);
+        m.position.set(x + (Math.round(z) % 2) * 1.4, 4.45, z);
+        m.rotation.y = 0.62;
+        s.add(m);
+      }
+    }
+  } else {
+    // Длинные сплошные светильники вместо сетки коротких штрихов: на изогнутых панелях они дают
+    // плавные вытянутые блики, а не рябь из пятен (с той же суммарной яркостью).
+    const long = new THREE.Mesh(new THREE.PlaneGeometry(44, 0.5), bright(night ? 4.2 : 5));
+    for (const z of [-10, -5, 0, 5, 10]) {
+      const m = long.clone();
+      m.rotation.x = Math.PI / 2;
+      m.position.set(0, 4.45, z);
       s.add(m);
     }
   }
@@ -538,6 +560,19 @@ export function buildInteriorEnv(renderer, night = false) {
   const vip = new THREE.Mesh(new THREE.PlaneGeometry(VIP.w - 0.4, 4.6), bright(2.6));
   vip.position.set(VIP.x, 1.6, -13.95);
   s.add(vip);
+  // Broad studio softboxes produce continuous highlights along curved body panels.
+  for (const x of [-12, 0, 12]) {
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(8, 1.25), bright(night ? 2.8 : 4.5));
+    panel.rotation.x = Math.PI / 2;
+    panel.position.set(x, 4.35, -4);
+    s.add(panel);
+  }
+  for(const side of [-1,1]){
+    const strip=new THREE.Mesh(new THREE.PlaneGeometry(13,0.44),bright(night?1.6:3.2));
+    strip.position.set(0,1.25,side*8);
+    strip.lookAt(0,1.25,0);
+    s.add(strip);
+  }
   const pm = new THREE.PMREMGenerator(renderer);
   const tex = pm.fromScene(s, 0.02).texture;
   pm.dispose();
@@ -549,6 +584,21 @@ export function buildSkyEnv(renderer, k = 0) {
   const s = new THREE.Scene();
   const sky = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.MeshBasicMaterial({ map: T.skyTexture(k), side: THREE.BackSide }));
   s.add(sky);
+  // Linear HDR sources for the filtered reflection map only.
+  const sun=new THREE.Mesh(new THREE.SphereGeometry(0.74,24,12),
+    new THREE.MeshBasicMaterial({color:new THREE.Color(32,27,21).multiplyScalar((1-k)**2)}));
+  sun.position.set(-15,20,22.5);
+  if(k<0.95) s.add(sun);
+  const block=new THREE.BoxGeometry(1,1,1);
+  const facade=new THREE.MeshBasicMaterial({color:new THREE.Color(.19,.21,.24).multiplyScalar(1-.8*k)});
+  for(let i=0;i<32;i++){
+    const a=i*Math.PI/16;
+    const tower=new THREE.Mesh(block,facade);
+    tower.scale.set(3+i%4,4+(i*7)%11,4);
+    tower.position.set(34*Math.sin(a),-2,34*Math.cos(a));
+    tower.rotation.y=a;
+    s.add(tower);
+  }
   const pm = new THREE.PMREMGenerator(renderer);
   const tex = pm.fromScene(s, 0.01).texture;
   pm.dispose();

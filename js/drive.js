@@ -478,12 +478,13 @@ export function createDrive({ renderer, ui, skyTex, sound, t }) {
 
   // ----- кадр -----
   function place(dt, input) {
+    model?.motion?.drive(car.v*dt,car.steer);
     carRoot.position.set(car.x, 0, car.z);
     carRoot.rotation.y = car.yaw;
     const soft = Math.min(1, dt * 7);
-    const lean = params.moto ? -clamp(Math.atan(car.accLat / 9.81), -0.6, 0.6) : clamp(car.accLat * 0.0028, -0.025, 0.025);
+    const lean = params.moto ? -clamp(Math.atan(car.accLat / 9.81), -0.6, 0.6) : clamp(car.accLat * 0.006, -0.055, 0.055);
     roll += (lean - roll) * soft;
-    pitch += (clamp(car.accLong * 0.0016, -0.014, 0.014) - pitch) * soft;
+    pitch += (clamp(car.accLong * 0.004, -0.04, 0.04) - pitch) * soft;
     body.rotation.set(roll, 0, pitch);
     tailMat.opacity = input.brake > 0 && car.v > 0.3 ? 1 : lastK * 0.45;
     tails.forEach((s) => (s.visible = tailMat.opacity > 0.01));
@@ -492,7 +493,7 @@ export function createDrive({ renderer, ui, skyTex, sound, t }) {
   function aim(dt, snap) {
     const L = spec.L, H = spec.H;
     const narrow = camera.aspect < 1;
-    camYaw = snap ? car.yaw : camYaw + wrap(car.yaw - camYaw) * Math.min(1, dt * 5.5);
+    camYaw = snap ? car.yaw : camYaw + wrap(car.yaw - camYaw) * Math.min(1, dt * 3.8);
     const fx = Math.cos(car.yaw), fz = -Math.sin(car.yaw);
     if (view === 2) { // с капота
       const { x, y } = hood;

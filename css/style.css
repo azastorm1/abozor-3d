@@ -441,3 +441,13 @@ body.annex .minimap, body.annex #tool-map { display: none; }
   .card-actions .btn { height: 34px; padding: 0 8px; font-size: 11.5px; line-height: 1.1; text-align: center; }
   .card-actions .btn.accent { grid-column: auto; }
 }
+
+/* Catalog and accessibility */
+.catalog-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 10px 12px; }
+.catalog-tools input { width:100%; min-width:0; border:1px solid var(--line); border-radius:10px; background:#202126; color:#fff; padding:12px; font:inherit; font-size:16px; }
+.catalog-tools #car-count { margin-left:auto; font-size:12px; color:var(--mute); }
+.chip[aria-pressed="true"] { border-color:#c62839; color:#fff; background:#67202a; }
+.spec-note { font-size:11px; color:var(--mute); margin-top:8px; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline:2px solid #f2b8bf; outline-offset:3px; }
+.drawer { max-height:calc(100dvh - 100px); overscroll-behavior:contain; }
+@media (prefers-reduced-motion: reduce) { .drawer,.modal,.toast { transition:none; } .chip.on svg,.spinner { animation-duration:2s; } }

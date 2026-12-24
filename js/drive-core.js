@@ -70,6 +70,8 @@ export function carParams(spec) {
   const power = spec.power || 250;
   const moto = spec.L < 3;
   return {
+    mass: spec.mass || (moto ? 240 : clamp(1450 + (spec.L - 4.4)*550 + (spec.H - 1.5)*700, 1100, 3000)),
+    powerW: power * 735.5 * 0.82,
     a0: clamp(2.4 + power / 115, 3, 8), // м/с² с места
     vmax: clamp(150 + power * 0.17, 160, 255) / 3.6,
     brake: 11,
@@ -86,7 +88,7 @@ export function newCar(track, index, offset = -2.8) {
   const n = track.pts.length, i = ((index % n) + n) % n, p = track.pts[i];
   return {
     x: p.x + p.nx * offset, z: p.z + p.nz * offset, yaw: Math.atan2(-p.tz, p.tx),
-    v: 0, steer: 0, i, lat: offset, offroad: false, hit: 0, accLong: 0, accLat: 0,
+    v: 0, vy: 0, yawRate: 0, gas: 0, pedal: 0, reverseHold: 0, steer: 0, i, lat: offset, offroad: false, hit: 0, accLong: 0, accLat: 0,
     time: 0, lapFrom: null, lap: 0, last: null, best: null, half: false,
   };
 }
@@ -94,29 +96,40 @@ export function newCar(track, index, offset = -2.8) {
 function sub(s, input, h, track, p) {
   const throttle = clamp(input.throttle || 0, 0, 1), brake = clamp(input.brake || 0, 0, 1), turn = clamp(input.steer || 0, -1, 1);
   const v0 = s.v;
-  let a = 0;
-  if (brake > 0 && throttle === 0 && v0 <= 0.05) a = -3 * brake; // стоим — тормоз работает как задний ход
-  else if (throttle > 0 && v0 < -0.05) a = p.brake * throttle; // катимся назад — газ сначала тормозит
-  else {
-    a = throttle * p.a0 * Math.max(0, 1 - (v0 / p.vmax) ** 2);
-    if (brake > 0 && v0 > 0) a -= p.brake * brake;
-  }
-  let v = v0 + a * h;
-  if (brake > 0 && v0 > 0.05 && v < 0) v = 0; // тормозом сперва останавливаемся
-  // сопротивление качению и воздуха, на обочине — заметно больше; всегда только тормозит
-  const drag = (0.25 + 0.0004 * v * v + (s.offroad ? 1 + 0.05 * Math.abs(v) : 0)) * (throttle > 0 && !s.offroad ? 0.25 : 1) * h;
-  v = Math.abs(v) <= drag ? (a === 0 ? 0 : v) : v - Math.sign(v) * drag;
-  v = clamp(v, -8, p.vmax);
-
-  const lockMax = 0.62 / (1 + Math.abs(v) / 13); // на скорости руль поворачивается меньше
-  s.steer += clamp(turn * lockMax - s.steer, -2.6 * h, 2.6 * h);
-  let w = (v * Math.tan(s.steer)) / p.wheelbase;
-  const lim = p.grip / Math.max(Math.abs(v), 3);
-  w = clamp(w, -lim, lim);
-  s.yaw = wrap(s.yaw + w * h);
+  s.gas += (throttle - s.gas) * (1 - Math.exp(-h * 7));
+  s.pedal += (brake - s.pedal) * (1 - Math.exp(-h * 13));
+  const mu = s.offroad ? 0.48 : 0.96;
+  const grip = Math.min(p.grip, mu * 9.81);
+  s.reverseHold = brake > 0 && throttle === 0 && Math.abs(v0) < 0.12 ? s.reverseHold + h : (v0 < -0.12 && brake > 0 && throttle === 0 ? s.reverseHold : 0);
+  const reverse = s.reverseHold > 0.45;
+  const drive = Math.min(p.a0, p.powerW / (p.mass * Math.max(5, Math.abs(v0)))) * Math.max(0, 1 - (Math.abs(v0)/p.vmax)**4);
+  let a = reverse ? -3 * s.pedal : s.gas * drive;
+  if (!reverse && v0 > 0) a -= p.brake * s.pedal;
+  if (v0 < 0 && throttle > 0) a = p.brake * s.gas;
+  const drag = 0.16 + 0.00038 * v0*v0 + (s.offroad ? 0.8 : 0);
+  a = clamp(a, -grip, grip);
+  let v = v0 + a*h;
+  if (!reverse && v0 >= 0 && v < 0) v = 0;
+  if (v0 < 0 && throttle > 0 && v > 0) v = 0;
+  v = Math.sign(v)*Math.max(0, Math.abs(v)-drag*h);
+  v = clamp(v, -7, p.vmax);
+  const lockMax = 0.60 / (1 + (Math.abs(v)/18)**1.35);
+  s.steer += (turn*lockMax-s.steer)*(1-Math.exp(-h*(turn ? 5 : 8)));
+  // Relaxation of tire forces: body heading and travel direction are independent.
+  const lateralBudget = Math.sqrt(Math.max(0.5, grip*grip - Math.min(grip*grip, a*a)*0.8));
+  const desiredRate = v*Math.tan(s.steer)/p.wheelbase;
+  const rateLimit = lateralBudget/Math.max(2, Math.abs(v));
+  const targetRate = clamp(desiredRate, -rateLimit, rateLimit);
+  s.yawRate += (targetRate-s.yawRate)*(1-Math.exp(-h*(s.offroad?3:7)));
+  const w = s.yawRate;
+  const sideForce = clamp(-s.vy*7, -lateralBudget, lateralBudget);
+  s.vy += (sideForce - v*w)*h;
+  s.vy = clamp(s.vy, -12, 12);
+  if (Math.abs(v)<0.2) s.vy *= Math.exp(-h*12);
+  s.yaw = wrap(s.yaw + w*h);
   const fx = Math.cos(s.yaw), fz = -Math.sin(s.yaw);
-  s.x += fx * v * h;
-  s.z += fz * v * h;
+  s.x += (fx*v + fz*s.vy)*h;
+  s.z += (fz*v - fx*s.vy)*h;
 
   s.i = nearest(track, s.x, s.z, s.i);
   s.lat = lateral(track, s.i, s.x, s.z);
@@ -131,18 +144,21 @@ function sub(s, input, h, track, p) {
     if (into > 0) {
       s.hit = Math.max(s.hit, into * Math.abs(v));
       v *= 1 - Math.min(0.5, into * into * 5 * h);
+      s.vy *= 0.25; s.yawRate *= 0.5;
       let along = Math.atan2(-q.tz, q.tx);
       if (Math.cos(along - s.yaw) < 0) along = wrap(along + Math.PI);
       s.yaw = wrap(s.yaw + wrap(along - s.yaw) * Math.min(1, h * (2 + 6 * into)));
     }
   }
   s.accLong = (v - v0) / h;
-  s.accLat = v * w;
+  s.accLat = sideForce;
   s.v = v;
 }
 
 // Один кадр. input: { throttle 0…1, brake 0…1, steer −1…1 }. Считаем мелкими шагами — длинный кадр не ломает движение.
 export function stepCar(s, input, dt, track, p) {
+  if (!Number.isFinite(dt) || dt <= 0) return s;
+  dt = Math.min(dt, 0.1);
   const n = track.pts.length;
   const steps = Math.max(1, Math.ceil(dt * 120));
   const before = s.i;

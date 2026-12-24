@@ -25,7 +25,7 @@
       <div class="lang" role="group" aria-label="Til / Язык">
         <button data-lang="uz">UZ</button><button data-lang="ru">RU</button>
       </div>
-      <button class="pill" id="btn-cars">
+      <button class="pill" id="btn-cars" aria-controls="carlist" aria-expanded="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
         <span data-i18n="cars"></span>
       </button>
@@ -143,10 +143,12 @@
       <div class="color-name"></div>
     </div>
     <div class="card-extras">
+      <button class="chip" type="button" data-act="favorite" aria-pressed="false"></button>
       <button class="chip chip-drive" type="button" data-act="drive">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2" /><path d="M3.6 10.6 10 12M20.4 10.6 14 12M12 14v6.4" /></svg>
         <span data-i18n="drive"></span>
       </button>
+      <button class="chip" type="button" data-act="doors" aria-pressed="false" hidden></button>
       <button class="chip" type="button" data-act="engine" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4M7 7v10M11 4v16M15 8v8M19 6v12" /></svg>
         <span></span>
@@ -156,6 +158,7 @@
         <span></span>
       </button>
     </div>
+    <div class="spec-note"></div>
     <div class="card-price"></div>
     <div class="card-actions">
       <button class="btn ghost" data-act="back"></button>
@@ -164,12 +167,13 @@
     </div>
   </section>
 
-  <aside id="carlist" class="drawer">
+  <aside id="carlist" class="drawer" inert>
     <div class="drawer-head"><span data-i18n="list"></span><button class="drawer-close" aria-label="×">×</button></div>
+    <div class="catalog-tools"><input id="car-search" type="search" autocomplete="off"><button id="fav-filter" class="chip" aria-pressed="false"></button><span id="car-count" aria-live="polite"></span></div>
     <ul></ul>
   </aside>
 
-  <div id="modal" class="modal" role="dialog" aria-modal="true">
+  <div id="modal" class="modal" inert role="dialog" aria-modal="true">
     <div class="modal-box">
       <button class="modal-close">×</button>
       <div class="modal-body"></div>
@@ -181,6 +185,7 @@
   <div id="models-status" class="models-status" aria-live="polite"></div>
   <div id="loader" class="loader"><div class="spinner"></div><span>Abozor Premium</span></div>
 
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/bootstrap.js"></script>
+  <noscript><p style="position:fixed;inset:0;background:#111;color:white;padding:30px;z-index:999">Для 3D-салона включите JavaScript / JavaScript yoqing.</p></noscript>
 </body>
 </html>

@@ -55,21 +55,27 @@ function shared() {
   return S;
 }
 
-export function paintMaterial(c) {
-  return new THREE.MeshPhysicalMaterial({
+// soft — «смягчение» лака для моделей с грубой сеткой кузова (в исходнике панели из нескольких тысяч граней, на ярком
+// блике видны изломы): чуть более размытое отражение прячет изломы, но кузов остаётся глянцевым.
+export function paintMaterial(c, soft = 0) {
+  const m = new THREE.MeshPhysicalMaterial({
     color: c.hex,
-    metalness: c.metal ? 0.75 : c.matte ? 0.2 : 0.3,
-    roughness: c.matte ? 0.55 : c.metal ? 0.3 : 0.32,
+    metalness: c.metal ? 0.55 : c.matte ? 0.08 : 0.12,
+    roughness: (c.matte ? 0.65 : c.metal ? 0.29 : 0.31) + (c.matte ? 0 : soft),
     clearcoat: c.matte ? 0 : 1,
-    clearcoatRoughness: 0.04,
-    envMapIntensity: 1.25,
+    clearcoatRoughness: 0.055 + soft * 0.5,
+    ior: 1.5,
+    envMapIntensity: 1.1,
   });
+  m.userData.soft = soft;
+  return m;
 }
 
 function applyColor(mat, hex, c) {
+  const soft = mat.userData.soft || 0;
   mat.color.set(hex);
-  mat.metalness = c.metal ? 0.75 : c.matte ? 0.2 : 0.3;
-  mat.roughness = c.matte ? 0.55 : c.metal ? 0.3 : 0.32;
+  mat.metalness = c.metal ? 0.55 : c.matte ? 0.08 : 0.12;
+  mat.roughness = (c.matte ? 0.65 : c.metal ? 0.29 : 0.31) + (c.matte ? 0 : soft);
   mat.clearcoat = c.matte ? 0 : 1;
 }
 
@@ -284,12 +290,17 @@ function wheelParts(P, style) {
     const a = -Math.PI / 2 + (i / 5) * (Math.PI / 2);
     prof.push(new V2(R - c + Math.cos(a) * c, -w / 2 + c + Math.sin(a) * c));
   }
+  // Circumferential tread channels between the shoulders.
+  for(const t of [-0.55,0,0.55]){
+    const y=t*(w/2-c);
+    prof.push(new V2(R,y-0.006),new V2(R-0.007,y-0.003),new V2(R-0.007,y+0.003),new V2(R,y+0.006));
+  }
   for (let i = 0; i <= 5; i++) {
     const a = (i / 5) * (Math.PI / 2);
     prof.push(new V2(R - c + Math.cos(a) * c, w / 2 - c + Math.sin(a) * c));
   }
   prof.push(new V2(r0 * 0.97, w / 2 - 0.02));
-  const tire = new THREE.LatheGeometry(prof, 44);
+  const tire = new THREE.LatheGeometry(prof, 72);
 
   const yFace = w / 2 - 0.035;
   const rim = [];

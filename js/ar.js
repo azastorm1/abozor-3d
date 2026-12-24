@@ -8,7 +8,6 @@
 // WebXR и камера требуют https (или localhost). На настоящих телефонах всё это не проверялось — см. README.
 import * as THREE from 'three';
 import { buildSkyEnv } from './showroom.js';
-import { paintMaterial } from './cars.js';
 
 // Пределы размера: от игрушки на столе до чуть больше настоящей.
 const MIN_SCALE = 0.05;
@@ -27,11 +26,14 @@ export function loadArIndex() {
 }
 
 // Числа краски так, как они записаны в файле: цвет (линейный), металлик, шероховатость, лак.
-function paintValues(color) {
-  const m = paintMaterial(color);
-  const v = [m.color.r, m.color.g, m.color.b, m.metalness, m.roughness, m.clearcoat].map((x) => Math.min(1, Math.max(0, x)).toFixed(6));
-  m.dispose();
-  return v;
+// Параметры лака тут свои, не из зала: в файлах (tools/ar-build.mjs) записаны именно они, а настройка блеска в зале
+// (cars.js paintMaterial) меняется отдельно. Если брать их из зала, «краска по умолчанию» перестаёт совпадать с файлом
+// и на iPhone вместо готовой ссылки AR остаётся кнопка с перекраской на лету.
+export function paintValues(color) {
+  const c = new THREE.Color(color.hex);
+  const metalness = color.metal ? 0.75 : color.matte ? 0.2 : 0.3;
+  const roughness = color.matte ? 0.55 : color.metal ? 0.3 : 0.32;
+  return [c.r, c.g, c.b, metalness, roughness, color.matte ? 0 : 1].map((x) => Math.min(1, Math.max(0, x)).toFixed(6));
 }
 
 export const isDefaultPaint = (entry, color) => !entry.patch.length || paintValues(color).join() === entry.values.join();
