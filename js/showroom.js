@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import * as T from './textures.js';
 import { buildFurniture, firRadius } from './furniture.js';
-import { HALL, COLUMNS, ZONES, VIP, OFFICE_ROOMS, OFFICE_DEPTH, SHUTTER, ISLAND, DESK, TREE, FURNITURE } from './layout.js';
+import { buildOutdoor, groundGeo } from './outdoor.js';
+import { HALL, COLUMNS, ZONES, VIP, OFFICE_ROOMS, OFFICE_DEPTH, SHUTTER, ISLAND, DESK, TREE, FURNITURE, ROAD } from './layout.js';
 
 export { HALL };
 
@@ -387,36 +388,34 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   const ps = new THREE.MeshBasicMaterial({ map: T.pillarSignTexture() });
   planeAt(1.3, 1.3, ps, -3.0, 2.7, pd + 0.005);
 
-  // Тротуар, асфальт, разметка, кипарисы
+  // Проём главной двери: внутри и снаружи можно нажать прямо на него (сетка невидима, её находит только луч нажатия)
+  const doorPick = mesh(new THREE.PlaneGeometry(doorHalf * 2, doorH), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), 0, doorH / 2, 0.02);
+  doorPick.visible = false;
+  doorPick.userData.pick = { type: 'portal', door: 'main' };
+  // Портал снаружи обходят: у него толстые боковины
+  solid(-3.0, portZ, 0.8, portLen / 2, 0, { h: 4.4 });
+  solid(2.55, portZ, 0.35, portLen / 2, 0, { h: 4.4 });
+
+  // Тротуар, асфальт, разметка парковки
   const paving = T.pavingTexture();
-  paving.repeat.set(40, 6);
-  paving.repeat.set(40, 16);
   const pavingMat = new THREE.MeshStandardMaterial({ map: paving, roughness: 0.9 });
-  planeAt(140, 49, pavingMat, 0, -0.03, -15.5, -Math.PI / 2, 0);
+  mesh(groundGeo(-140, -40, 170, ROAD.parking, -0.03), pavingMat);
   const asph = T.asphaltTexture();
-  asph.repeat.set(60, 40);
   const asphaltMat = new THREE.MeshStandardMaterial({ map: asph, roughness: 0.95 });
-  planeAt(400, 300, asphaltMat, 0, -0.04, 159, -Math.PI / 2, 0);
+  mesh(groundGeo(-200, ROAD.parking, 200, 309, -0.04, 4), asphaltMat);
   const line = new THREE.MeshBasicMaterial({ color: 0xd9d9d6 });
   for (let x = -30; x <= 39; x += 3) {
     if (Math.abs(x) < 5) continue;
     planeAt(0.12, 5, line, x, 0.0, 13.5, -Math.PI / 2, 0);
   }
   planeAt(80, 0.12, line, 5, 0.0, 11, -Math.PI / 2, 0);
-  box(140, 0.15, 0.3, mat.band, 0, 0.07, 9.0);
-  const cypress = std(0x2c4a2e, 0.95);
-  const cypressBase = cypress.color.clone();
-  for (const x of [-26, -20, 20, 26, -34, 34, 42]) {
-    mesh(new THREE.ConeGeometry(0.55, 3.2, 10), cypress, x, 1.7, 9.6);
-    mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.3, 6), mat.desk, x, 0.15, 9.6);
-  }
 
   // Уличные фонари вдоль тротуара: днём тусклые, вечером светятся и подсвечивают тротуар
   const lampHead = new THREE.MeshBasicMaterial({ color: 0x9aa0a6, toneMapped: false });
   const poolMat = additive(0);
   const haloMats = [];
   const lampGlows = [];
-  for (const x of [-30, -14, 14, 30, 40]) {
+  for (const x of [-30, -14, 14, 30, 50, 68]) {
     const lamp = new THREE.Group();
     lamp.position.set(x, 0, 8.4);
     group.add(lamp);
@@ -432,7 +431,11 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     lamp.add(halo);
     haloMats.push(haloMat);
     lampGlows.push(pool, halo);
+    colliders.push({ type: 'circle', x, z: 8.4, r: 0.12, h: 6.2 });
   }
+  // Дорога, газоны, деревья, заборы и указатель у переулка
+  const outdoor = buildOutdoor({ group, colliders, mobile, band: mat.band, paving: pavingMat, lampHead, halo: haloMats[0] });
+  lampGlows.push(...outdoor.glows);
   lampGlows.forEach((o) => (o.visible = false));
 
   // Небо и город на горизонте
@@ -486,7 +489,7 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     tint.setRGB(1, 1, 1).lerp(eveTint, k);
     pavingMat.color.copy(tint);
     asphaltMat.color.copy(tint).multiplyScalar(0.92);
-    cypress.color.copy(cypressBase).multiply(tint);
+    outdoor.setTime(tint, k);
     cityTint.setRGB(1, 1, 1).lerp(cityEveTint, k);
     for (const m of cityMats) { m.color.copy(cityTint); m.emissiveIntensity = 1.5 * k * k; }
     line.color.lerpColors(lineDay, lineEve, k);
@@ -504,7 +507,10 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     podium,
     floor,
     setTime,
-    skyTex, // небо общее с улицей за восточной стеной: вечер перекрашивает его один раз
+    skyTex, // то же небо видно в тест-драйве: вечер перекрашивает его один раз
+    pavingMat,
+    asphaltMat,
+    doorPick,
     deskPos: new THREE.Vector3(DESK.x, 1.5, DESK.z),
     update(dt, t, cam) {
       podium.rotation.y += dt * 0.12;

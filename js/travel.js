@@ -36,6 +36,7 @@ export function createTravel({ controls, camera, colliders, insideCollider, fade
   function plan(a, b) {
     const direct = leg(a, b);
     if (direct !== null) return [{ to: b, lift: direct }];
+    if (a.z > 0 || b.z > 0) return null; // на улице обходных точек нет: они в зале, за витражом
     let best = null;
     for (const [hx, hz] of HUBS) {
       const h = { x: hx, y: 1.65, z: hz };

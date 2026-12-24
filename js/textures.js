@@ -867,3 +867,59 @@ export function paintedMuralTexture(px = 3072) {
   const t = toTex(c, { aniso: 8 });
   return t;
 }
+
+// Газон: зелёный шум с короткими травинками. Плитка бесшовная — травинки у края рисуются и с другой стороны.
+export function grassTexture() {
+  const S = 512;
+  const [c, g] = mk(S, S);
+  g.fillStyle = '#4d6a35';
+  g.fillRect(0, 0, S, S);
+  const r = rng(31);
+  for (let i = 0; i < 46; i++) { // крупные пятна, чтобы плитка не читалась ровной заливкой
+    const x = r() * S, y = r() * S, R = 40 + r() * 80, a = r() > 0.5 ? 'rgba(96,122,60,' : 'rgba(48,72,34,';
+    for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) {
+      const grd = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, R);
+      grd.addColorStop(0, a + '0.35)');
+      grd.addColorStop(1, a + '0)');
+      g.fillStyle = grd;
+      g.fillRect(x + dx - R, y + dy - R, R * 2, R * 2);
+    }
+  }
+  g.lineWidth = 1.4;
+  for (let i = 0; i < 5200; i++) {
+    const x = r() * S, y = r() * S, a = r() * 6.28, l = 4 + r() * 7, t = r();
+    g.strokeStyle = `rgba(${70 + t * 70 | 0},${98 + t * 66 | 0},${44 + t * 34 | 0},0.55)`;
+    for (const dx of x < 12 ? [0, S] : x > S - 12 ? [0, -S] : [0]) for (const dy of y < 12 ? [0, S] : y > S - 12 ? [0, -S] : [0]) {
+      g.beginPath();
+      g.moveTo(x + dx, y + dy);
+      g.lineTo(x + dx + Math.cos(a) * l, y + dy + Math.sin(a) * l);
+      g.stroke();
+    }
+  }
+  return toTex(c, { repeat: true });
+}
+
+// Пучок листвы на прозрачном фоне: карточки кроны уличных деревьев.
+export function foliageTexture() {
+  const S = 256;
+  const [c, g] = mk(S, S);
+  // прозрачное место тоже зелёное: иначе на мипмапах по краям листьев лезет чёрная кайма
+  g.fillStyle = 'rgba(74,112,48,0.004)';
+  g.fillRect(0, 0, S, S);
+  const r = rng(57);
+  for (let i = 0; i < 230; i++) {
+    const a = r() * 6.28, d = Math.sqrt(r()) * 104, x = S / 2 + Math.cos(a) * d, y = S / 2 + Math.sin(a) * d;
+    const t = i / 230, l = 11 + r() * 9;
+    g.save();
+    g.translate(x, y);
+    g.rotate(r() * 6.28);
+    g.fillStyle = `rgb(${74 + t * 58 + r() * 18 | 0},${112 + t * 62 + r() * 16 | 0},${46 + t * 26 | 0})`;
+    g.beginPath();
+    g.moveTo(0, -l);
+    g.quadraticCurveTo(l * 0.62, -l * 0.1, 0, l);
+    g.quadraticCurveTo(-l * 0.62, -l * 0.1, 0, -l);
+    g.fill();
+    g.restore();
+  }
+  return toTex(c, { aniso: 4 });
+}

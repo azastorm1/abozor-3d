@@ -25,11 +25,35 @@ export const ISLAND = { x: 33.8, z: -9.0 };
 export const DESK = { x: 5.0, z: -6.4 };
 export const TREE = { x: 8.6, z: -3.3 };
 
-// За восточной стеной зала — узкая улица: по одну сторону Toyota Service, по другую Toyota Salon.
-// Улица и помещения стоят отдельно, далеко от зала (из зала их не видно); переход — через короткое затемнение.
+// Главный вход: раздвижная дверь в витраже. Через неё выходят на улицу пешком, без затемнения.
+// half — половина проёма; inside и outside — где встать по обе стороны, [x, z].
+export const MAIN_DOOR = { x: 0, z: 0, half: 1.9, h: 3.2, inside: [0, -2.6], outside: [0, 3.4] };
+
+// Улица. Из главной двери налево (это +x) вдоль фасада, за углом Abozor — переулок: слева его восточная стена
+// с воротами и дверью, прямо Toyota Service, справа Toyota Salon. Всё стоит на своём месте рядом с залом.
+// x0 — наружная грань восточной стены Abozor; gapX — западная стена Toyota Salon (между ними проезд с улицы);
+// z0 и z1 — стороны переулка (Toyota Service и Toyota Salon); x1 — его дальний конец.
+export const ALLEY = { x0: HALL.maxX + 0.4, gapX: HALL.maxX + 7.4, x1: HALL.maxX + 36.4, z0: -16.9, z1: -7.9 };
+// Проезжая часть перед салоном: z кромок. parking — край тротуара у салона, verge — газон между парковкой и дорогой.
+export const ROAD = { parking: 9, verge: [16.8, 18], z0: 18, z1: 32, farWalk: 37 };
+
+// Где можно ходить: прямоугольники [x0, z0, x1, z1] без запаса на плечи (его добавляет main.js).
+// Соседние прямоугольники перекрываются — через перекрытие и проходят. Проём главной двери есть в обоих списках.
+const DOORWAY = [-MAIN_DOOR.half + 0.05, -1.6, MAIN_DOOR.half - 0.05, 2.6];
+export const WALK = {
+  hall: [[HALL.minX, HALL.minZ, HALL.maxX, HALL.maxZ - 0.15], DOORWAY],
+  street: [
+    DOORWAY,
+    [-33, 0.1, 80, ROAD.farWalk], // тротуар, парковка, дорога и дальний тротуар
+    [ALLEY.x0, ALLEY.z1 - 1.5, ALLEY.gapX, 1.6], // проезд в переулок
+    [ALLEY.x0, ALLEY.z0, ALLEY.x1, ALLEY.z1], // сам переулок
+  ],
+};
+
+// Помещения Toyota стоят отдельно, далеко от зала; переход в них — через короткое затемнение.
 // Границы — где можно ходить; far — дальняя граница отрисовки камеры в этом месте.
 export const ROOMS = {
-  street: { minX: 500, maxX: 536, minZ: -9, maxZ: 0, H: 6.5, far: 200 },
+  street: { minX: ALLEY.x0, maxX: ALLEY.x1, minZ: ALLEY.z0, maxZ: ALLEY.z1, H: 6.5, far: 1200 },
   service: { minX: 600, maxX: 622, minZ: -18, maxZ: 0, H: 5, far: 60 },
   salon: { minX: 700, maxX: 720, minZ: -14, maxZ: 0, H: 5, far: 60 },
 };
@@ -41,10 +65,10 @@ export const ROOMS = {
 export const DOORS = [
   { id: 'hall-gate', space: 'hall', pair: 'street-gate', kind: 'gate', wall: 'x', at: HALL.maxX, into: -1, from: -15.2, to: -10.6, h: 3.6, sign: 'Toyota Service' },
   { id: 'hall-door', space: 'hall', pair: 'street-door', kind: 'door', wall: 'x', at: HALL.maxX, into: -1, from: -5.4, to: -3.2, h: 2.7, sign: 'Toyota Salon' },
-  { id: 'street-gate', space: 'street', pair: 'hall-gate', kind: 'gate', wall: 'x', at: 500, into: 1, from: -7.8, to: -3.8, h: 3.6, sign: 'Abozor Premium', noSign: true },
-  { id: 'street-door', space: 'street', pair: 'hall-door', kind: 'door', wall: 'x', at: 500, into: 1, from: -3.0, to: -0.9, h: 2.7, sign: 'Abozor Premium', noSign: true, noSpot: true },
-  { id: 'street-service', space: 'street', pair: 'service-exit', kind: 'gate', wall: 'z', at: -9, into: 1, from: 511, to: 515.4, h: 3.6, sign: 'Toyota Service', noSign: true },
-  { id: 'street-salon', space: 'street', pair: 'salon-exit', kind: 'door', wall: 'z', at: 0, into: -1, from: 512.1, to: 514.3, h: 2.7, sign: 'Toyota Salon', noSign: true },
+  { id: 'street-gate', space: 'street', pair: 'hall-gate', kind: 'gate', wall: 'x', at: ALLEY.x0, into: 1, from: -15.2, to: -10.6, h: 3.6, sign: 'Abozor Premium', noSign: true },
+  { id: 'street-door', space: 'street', pair: 'hall-door', kind: 'door', wall: 'x', at: ALLEY.x0, into: 1, from: -5.4, to: -3.2, h: 2.7, sign: 'Abozor Premium', noSign: true, noSpot: true },
+  { id: 'street-service', space: 'street', pair: 'service-exit', kind: 'gate', wall: 'z', at: ALLEY.z0, into: 1, from: ALLEY.x0 + 11, to: ALLEY.x0 + 15.4, h: 3.6, sign: 'Toyota Service', noSign: true },
+  { id: 'street-salon', space: 'street', pair: 'salon-exit', kind: 'door', wall: 'z', at: ALLEY.z1, into: -1, from: ALLEY.x0 + 12.1, to: ALLEY.x0 + 14.3, h: 2.7, sign: 'Toyota Salon', noSign: true },
   { id: 'service-exit', space: 'service', pair: 'street-service', kind: 'gate', wall: 'x', at: 600, into: 1, from: -11.3, to: -6.7, h: 3.6, sign: 'Chiqish · Выход' },
   { id: 'salon-exit', space: 'salon', pair: 'street-salon', kind: 'door', wall: 'x', at: 700, into: 1, from: -8.1, to: -5.9, h: 2.7, sign: 'Chiqish · Выход' },
 ];

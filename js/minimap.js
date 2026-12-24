@@ -41,6 +41,10 @@ export function initMinimap({ root, getLang, cars, colliders, podium, camera, co
     el('title', {}, r).textContent = d.sign;
   }
 
+  // Главная дверь: нажатие выводит на улицу.
+  const front = el('rect', { class: 'mm-portal', x: -door, y: -0.7, width: door * 2, height: 1.4, rx: 0.3, 'data-portal': 'main' }, svg);
+  el('title', {}, front).textContent = 'Ko‘cha · Улица';
+
   // Мебель, колонны, подиум — всё, что в colliders помечено kind.
   for (const c of colliders) {
     if (!c.kind) continue;
