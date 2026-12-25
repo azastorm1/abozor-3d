@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { paintMaterial, shadowMesh } from './cars.js';
+import { BASES } from './data.js';
 
 // Распаковка геометрии — в фоновых потоках, чтобы прогулка по залу не подтормаживала.
 MeshoptDecoder.useWorkers?.(Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)));
@@ -28,7 +29,82 @@ export function loadGLB(url) {
     if (!cache.has(url)) cache.set(url,loader.loadAsync(url).catch(()=>loader.loadAsync(original)).then(g=>g.scene));
   }
   if (!cache.has(url)) cache.set(url, loader.loadAsync(url).then((g) => g.scene));
-  return cache.get(url);
+  return cache.get(url).then(async (src) => { // габариты посчитаны заранее: обход сотен тысяч вершин дал бы рывок
+    if (!src.userData.boxes && far) {
+      const id = /([^/]+?)(\.rig)?(\.lo)?\.glb$/.exec(url)[1], boxes = (await far)?.get(id)?.boxes;
+      if (boxes) src.userData.boxes = Object.fromEntries(Object.entries(boxes).map(([k, b]) => [k, new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5]))]));
+    }
+    return src;
+  });
+}
+
+// ---------- Лёгкие копии (models/far.glb, tools/far-build.mjs) ----------
+let far = null;
+// Все машины одним файлом: id → { parts: [{ kind, geometry, matrix }], boxes }. Нет файла — null.
+export function loadFar() {
+  far ??= loader.loadAsync('models/far.glb').then(({ scene }) => new Map(scene.children.map((n) => {
+    const parts = [];
+    n.traverse((o) => { if (o.isMesh) { o.updateMatrix(); parts.push({ kind: o.userData.kind, geometry: o.geometry, matrix: o.matrix.clone() }); } });
+    return [n.name, { parts, boxes: n.userData.boxes }];
+  }))).catch((e) => { console.warn('Лёгкие копии машин не загрузились:', e); return null; });
+  return far;
+}
+
+// Материалы лёгких копий: стекло и «прочее» — общие на все машины (отдельно для зала и для улицы: там отражается небо).
+const farMats = new Map();
+function farMat(kind, envMap) {
+  const key = kind + (envMap ? ':sky' : '');
+  if (!farMats.has(key)) {
+    let m;
+    if (kind === 'glass') {
+      m = windowGlass().clone();
+      m.color.set(0xffffff);
+      m.opacity = 1; // цвет и прозрачность — в вершинах
+    } else {
+      m = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, metalness: 1, roughness: 1 });
+      m.onBeforeCompile = (s) => {
+        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 _mr;\nvarying vec4 vMr;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvMr = _mr;');
+        s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vMr;')
+          .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = max(vMr.y, 0.04);')
+          .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vMr.x;')
+          .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = diffuseColor.rgb * vMr.z * 4.0;\ndiffuseColor.rgb *= 1.0 - step(0.004, vMr.z);');
+      };
+      m.customProgramCacheKey = () => 'far-rest';
+    }
+    m.name = 'far-' + kind;
+    m.vertexColors = true;
+    farMats.set(key, m);
+  }
+  const m = farMats.get(key);
+  if (envMap) m.envMap = envMap;
+  return m;
+}
+
+export function buildFarCar(pack, id, spec, { color, envMap = null }) {
+  const group = new THREE.Group(), body = new THREE.Group(), paints = [], lowers = [], cfg = spec.glb || {};
+  body.scale.setScalar(spec.L / BASES.find((b) => b.id === id).L);
+  const add = (p, material) => {
+    const m = new THREE.Mesh(p.geometry, material);
+    p.matrix.decompose(m.position, m.quaternion, m.scale);
+    body.add(m);
+  };
+  for (const p of pack.get(id).parts) {
+    if (p.kind !== 'paint') { add(p, farMat(p.kind, envMap)); continue; }
+    for (const list of spec.twoTone ? [paints, lowers] : [paints]) {
+      const m = paintMaterial(list === lowers ? { ...color, hex: color.lower || color.hex } : color, cfg.soft ?? 0);
+      m.vertexColors = true; // затенение в щелях
+      m.side = THREE.DoubleSide;
+      m.name = 'paint:far';
+      m.userData.paint = true;
+      if (envMap) m.envMap = envMap;
+      list.push(m);
+      add(p, m);
+    }
+  }
+  group.add(body, shadowMesh(spec.L, spec.W));
+  group.updateMatrixWorld(true);
+  group.traverse((o) => (o.matrixAutoUpdate = false));
+  return { group, paints, lowers };
 }
 
 // Точные габариты по вершинам (быстрый расчёт по рамкам узлов раздувается у повёрнутых

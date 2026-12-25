@@ -16,6 +16,7 @@ export class WalkControls {
     this.joy = { x: 0, y: 0 };
     this.vel = { x: 0, z: 0 };
     this.tween = null;
+    this.hurry = false; // посетитель взялся за управление во время перелёта — быстро долетаем, а не заставляем ждать
     this.speed = 3.4;
     this.onTap = null;
     this.onMove = null;
@@ -30,6 +31,7 @@ export class WalkControls {
     window.addEventListener('keydown', (e) => {
       if (typing(e) || document.querySelector('#modal.show')) return;
       this.keys.add(e.code);
+      if (this.tween && !e.repeat && /^(Key[WASD]|Arrow)/.test(e.code)) this.hurry = true;
       if (e.code.startsWith('Arrow') && this.enabled) e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -51,6 +53,7 @@ export class WalkControls {
       p.x = e.clientX;
       p.y = e.clientY;
       if (Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 7) p.moved = true;
+      if (this.tween && p.moved) this.hurry = true;
       if (!this.enabled || this.tween) return;
       const k = e.pointerType === 'touch' ? 0.0045 : 0.003;
       this.yaw += dx * k;
@@ -82,6 +85,7 @@ export class WalkControls {
     el.addEventListener('pointerdown', (e) => {
       id = e.pointerId;
       el.setPointerCapture(id);
+      if (this.tween) this.hurry = true;
       set(e);
       if (this.onMove) this.onMove();
     });
@@ -129,7 +133,7 @@ export class WalkControls {
     const cam = this.camera;
     if (this.tween) {
       const tw = this.tween;
-      tw.t = Math.min(1, tw.t + dt / tw.dur);
+      tw.t = Math.min(1, tw.t + (dt / tw.dur) * (this.hurry ? 6 : 1));
       const k = ease(tw.t);
       cam.position.lerpVectors(tw.from.pos, tw.to.pos, k);
       if (tw.lift) cam.position.y += tw.lift * Math.sin(Math.PI * k);
@@ -143,6 +147,7 @@ export class WalkControls {
       }
       return;
     }
+    this.hurry = false;
     if (!this.enabled) {
       this.apply();
       return;

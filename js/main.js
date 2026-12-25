@@ -12,9 +12,14 @@ import { initTour } from './tour.js';
 import { createDayNight } from './daynight.js';
 import { createSound } from './sound.js';
 import { logoSVG } from './textures.js';
-import { loadManifest, loadGLB, buildModelCar } from './models.js';
+import { loadManifest, loadGLB, loadFar, buildModelCar } from './models.js';
+import { createPrimer } from './primer.js';
+import { createLod } from './lod.js';
+import { createSunlight } from './sunlight.js';
+import { createWeather, WEATHER } from './weather.js';
 import { createHall4k, fit4k, STAGE } from './hall4k.js';
 import { createLook } from './look.js';
+import { captureEnv } from './car4k.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -43,10 +48,21 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 1.75));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
-renderer.localClippingEnabled = true;
+renderer.debug.checkShaderErrors = new URLSearchParams(location.search).has('debug'); // проверка каждого шейдера останавливает кадр; для отладки — ?debug
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9fb8d0);
+// Как в three.js, но материал, который удалили во время сборки (посетитель уже ушёл), просто пропускаем: иначе ожидание не кончится никогда.
+renderer.compileAsync = (what, cam, target = null) => {
+  const wait = renderer.compile(what, cam, target);
+  return new Promise((ok) => {
+    const check = () => {
+      for (const m of wait) { const p = renderer.properties.get(m).currentProgram; if (!p || p.isReady()) wait.delete(m); }
+      if (wait.size) setTimeout(check, 10); else ok(what);
+    };
+    check();
+  });
+};
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 1200);
 const INTRO_POS = new THREE.Vector3(0, 2.0, 19.5);
 const FACADE = new THREE.Vector3(-1, 4.6, 0);
@@ -58,7 +74,7 @@ let target = -1;
 const colliders = [];
 const carObjs = [];
 const hotspots = [];
-let showroom, controls, travel, minimap, tour, dayNight, sound, reflection;
+let showroom, controls, travel, minimap, tour, dayNight, sound, reflection, weather;
 let teaserRoot = null;
 let hall4k = null; // машины «4K» (js/hall4k.js); на телефонах и слабых видеокартах его нет
 // Где посетитель: зал автосалона, улица (вместе с переулком за восточным углом) или одно из помещений Toyota.
@@ -124,10 +140,22 @@ function isFree(x, z, skip) {
 
 // ---------- Сцена ----------
 async function init() {
+  // Лёгкие копии машин: зал сразу открывается с ними. На медленной связи не ждём: постоят простые машины из кода, копии встанут по одной (lod.start).
+  const farPack = Promise.race([loadFar(), new Promise((ok) => setTimeout(ok, 1000, null))]);
+  loadManifest().then((list) => (modelCredits = list));
   await Promise.race([
     Promise.all([document.fonts.load('700 100px Montserrat'), document.fonts.load('600 100px Montserrat')]),
     new Promise((r) => setTimeout(r, 2500)),
   ]).catch(() => {});
+
+  const pack = await farPack;
+  const buildStand = (spec, opts) => { // место машины: лёгкую копию ставит js/lod.js
+    if (!pack) return buildCar(spec, opts);
+    const root = new THREE.Group();
+    root.userData = { spec, paints: [], lowers: [] };
+    return root;
+  };
+  const pickOf = (root, pick) => { root.userData.pick = pick; root.traverse((o) => (o.userData.pick = pick)); };
 
   const interiorEnv = buildInteriorEnv(renderer);
   const skyEnv = buildSkyEnv(renderer);
@@ -136,18 +164,17 @@ async function init() {
   const hemi = new THREE.HemisphereLight(0xf2f4f8, 0x3a3936, 0.75);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff2de, 1.2);
-  sun.position.set(-30, 40, 45);
   scene.add(sun);
 
   showroom = buildShowroom(scene, renderer, { mobile, skyEnv });
-  reflection = createReflectionTwins(showroom.floor, scene);
+  reflection = createReflectionTwins(showroom.floor, scene, renderer, camera);
   colliders.push(...showroom.colliders);
   // вечер: здание и город вокруг зала — в showroom, фонари и окна на улице Toyota — в portals
-  const outside = { setTime: (k) => { showroom.setTime(k); portals?.setTime(k); } };
-  dayNight = createDayNight({ renderer, scene, hemi, sun, showroom: outside, interiorDay: interiorEnv, skyDay: skyEnv, onSkyEnv: (e) => (skyEnvMap = e) });
+  const outside = { setTime: (k) => { showroom.setTime(k); portals?.setTime(k); }, prepareSky: () => showroom.prepareSky() };
+  dayNight = createDayNight({ renderer, scene, hemi, sun, showroom: outside, interiorDay: interiorEnv, skyDay: skyEnv, onSkyEnv: (e) => { skyEnvMap = e; mirrorStreet(); } });
 
   CARS.forEach((spec, i) => {
-    const root = buildCar(spec);
+    const root = buildStand(spec);
     root.rotation.y = spec.heading - Math.PI / 2;
     let collider = null;
     if (spec.podium) {
@@ -161,7 +188,7 @@ async function init() {
       collider = { type: 'box', x: spec.pos[0], z: spec.pos[1], hx: spec.L / 2 + 0.05, hz: spec.W / 2 + 0.05, rot: root.rotation.y, h: spec.H };
       colliders.push(collider);
     }
-    root.traverse((o) => (o.userData.pick = { type: 'car', index: i }));
+    pickOf(root, { type: 'car', index: i });
     carObjs.push({ spec, root, collider, colorIndex: 0 });
     hotspots.push({ type: 'car', index: i, name: `${spec.brand} ${spec.model}`, height: spec.H + (spec.podium ? 0.16 : 0) + 0.45, root });
   });
@@ -191,7 +218,7 @@ async function init() {
       podium: false, twoTone: d.twoTone ? base.twoTone : 0,
     };
     const colorIndex = clamp(d.color ?? 0, 0, spec.colors.length - 1);
-    const car = buildCar({ ...spec, colors: [spec.colors[colorIndex]] });
+    const car = buildStand({ ...spec, colors: [spec.colors[colorIndex]] });
     car.position.set(d.pos[0], 0, d.pos[1]);
     car.rotation.y = d.heading - Math.PI / 2;
     scene.add(car);
@@ -199,7 +226,7 @@ async function init() {
     const collider = { type: 'box', x: d.pos[0], z: d.pos[1], hx: spec.L / 2 + 0.05, hz: spec.W / 2 + 0.05, rot: car.rotation.y, h: spec.H };
     colliders.push(collider);
     const index = carObjs.length;
-    car.traverse((o) => (o.userData.pick = { type: 'car', index }));
+    pickOf(car, { type: 'car', index });
     const obj = { spec, root: car, collider, colorIndex, decor: true, model: d.model, sky: false };
     carObjs.push(obj);
     decorObjs.push(obj);
@@ -216,7 +243,7 @@ async function init() {
     [{ type: 'pickup', style: 'ram', L: 5.92, W: 2.08, H: 1.97, colors: [{ hex: '#141416' }] }, -12.5, 13.6, 'ram'],
   ];
   for (const [spec, x, z, model, rot = Math.PI / 2] of parked) {
-    const car = buildCar(spec, { envMap: skyEnv });
+    const car = buildStand(spec, { envMap: skyEnv });
     car.position.set(x, 0, z);
     car.rotation.y = rot;
     scene.add(car);
@@ -226,12 +253,27 @@ async function init() {
   skyEnvMap = skyEnv;
 
   // Переулок и помещения Toyota за восточной стеной; машины там грузятся вместе с парковочными.
-  portals = buildPortals(scene, { buildCar, skyEnv, pavingMat: showroom.pavingMat, asphaltMat: showroom.asphaltMat, mobile });
+  portals = buildPortals(scene, { buildCar: buildStand, skyEnv, pavingMat: showroom.pavingMat, asphaltMat: showroom.asphaltMat, mobile });
   reflection.skip(portals.yard.parts);
   portals.show('street'); // на заставке камера стоит на улице; внутрь переключит enter()
   colliders.push(...portals.colliders);
   hotspots.push(...portals.hotspots);
   parkedObjs.push(...portals.cars);
+  primer = createPrimer({ renderer, scene, camera });
+  lod = createLod({
+    renderer, scene, primer, reflection, mobile, lo: mobile || lowQuality, groundY: showroom.groundY,
+    sky: () => skyEnvMap, level: () => governor.level,
+    free: () => (state !== 'drive' || roaming >= 0) && state !== 'look' && !(hall4k?.loading >= 0), // подготовка модели в это время дала бы рывок
+    ready(c) { if (state === 'card' && carObjs[current]?.root === c.root) doorControl(c.root); },
+  });
+  for (const o of carObjs) lod.add(o, o.model || o.spec.id);
+  for (const p of parkedObjs) { // на улице — цвет свой, модель та же
+    const base = BASES.find((c) => c.id === p.model);
+    if (base) lod.add({ ...p, spec: { ...base, L: p.spec.L, W: p.spec.W, twoTone: 0, colors: p.spec.colors } }, p.model);
+  }
+  const sunlight = createSunlight({ renderer, scene, sun, street: portals.group('street'), skyEnv, floor: showroom.floor, mobile });
+  if (pack) lod.place(pack);
+  reflection.stand = lod.pairs;
   $('#btn-back').addEventListener('click', () => warp('hall'));
 
   controls = new WalkControls(camera, canvas, { collide, joystick: $('#joystick') });
@@ -280,6 +322,7 @@ async function init() {
   $('#tour-cap').addEventListener('click', () => tour.stop());
   $('#tool-time').addEventListener('click', () => setNight(!dayNight.night));
   sound = createSound();
+  weather = createWeather({ renderer, scene, camera, sun, mobile, sound });
   sound.onEngineEnd = syncEngine;
   $('#tool-sound').addEventListener('click', () => setSound(!sound.enabled));
   // Браузер пускает звук только после жеста посетителя: сохранённое «звук включён» применяем на первое нажатие.
@@ -318,7 +361,7 @@ async function init() {
   let blocked = query.has('no4k');
   try { blocked ||= !!sessionStorage.getItem('abozor-no4k'); } catch {}
   if (!mobile && !lowQuality && !blocked && fit4k(renderer)) {
-    hall4k = createHall4k({ renderer, scene, camera, hall: showroom, reflection, dayNight, carObjs, teaser: teaserRoot, governor, changed: lookChip });
+    hall4k = createHall4k({ weather, renderer, scene, camera, hall: showroom, reflection, primer, lod, dayNight, carObjs, teaser: teaserRoot, governor, changed: lookChip });
   }
 
   buildLabels();
@@ -327,18 +370,16 @@ async function init() {
   addEventListener('resize', onResize);
   onResize();
 
-  renderer.compile(scene, camera);
-  // и тот же набор шейдеров для прохода отражения в полу — иначе они соберутся в первом же кадре зала
-  reflection.withTwins(scene, () => {
-    renderer.setRenderTarget(showroom.floor.getRenderTarget());
-    renderer.compile(scene, camera);
-    renderer.setRenderTarget(null);
-  });
+  // Шейдеры собираем под заставкой загрузки и ждём видеодрайвер (не дольше 6 с): иначе первые кадры зала и улицы стоят по полсекунды.
+  // Два набора: для экрана и для прохода отражения в полу.
+  const shaders = [renderer.compileAsync(scene, camera), reflection.withTwins(scene, () => reflection.compile(scene))];
+  await Promise.race([Promise.all(shaders), new Promise((ok) => setTimeout(ok, 6000))]);
   renderer.render(scene, camera);
   $('#loader').classList.add('done');
   $('#intro').classList.add('show');
   renderer.setAnimationLoop(loop);
-  loadModels();
+  sunlight.refresh(lod.cars);
+  lod.start().then(() => { if (!pack) sunlight.refresh(lod.cars); mirrorStreet(); dayNight.prepare(primer.step); });
 
   // ?tour — для телевизора: сразу войти и крутить показ, не дожидаясь нажатия.
   if (new URLSearchParams(location.search).has('tour')) {
@@ -352,33 +393,45 @@ async function init() {
   }
 }
 
+// Стекло фасада отражает улицу напротив: снимок с тротуара на шесть сторон, отдельно днём и вечером. Готовится по кускам.
+const streetShots = [null, null];
+let shootingStreet = false;
+const glassProbes = []; // держим копии: пока они живы, шейдер не выбрасывается
+async function mirrorStreet() {
+  if (!primer || !dayNight) return;
+  const night = dayNight.shown, glass = showroom.glassOut;
+  if (streetShots[+night]) { glass.envMap = streetShots[+night]; return; }
+  glass.envMap = skyEnvMap;
+  if (shootingStreet) return;
+  shootingStreet = true;
+  while (dayNight.moving) await new Promise((ok) => setTimeout(ok, 200)); // посреди перехода не снимаем: каждый кусок перекрашивал бы небо
+  try {
+    const rt = await captureEnv(renderer, scene, new THREE.Vector3(1, 3.2, 7.5), {
+      size: mobile ? 256 : 512, lamp: 1, sky: 1, day: 1, floor: showroom.floor, hide: () => [...carObjs.map((o) => o.root), teaserRoot],
+      step: (fn) => primer.step(() => dayNight.peek(night, () => { const was = portals.group('street').visible; portals.group('street').visible = true; try { return weather.still(night, fn); } finally { portals.group('street').visible = was; } })),
+    });
+    // Резкая карта требует своего шейдера стекла: собираем его в фоне на копии материала, потом подставляем карту
+    const probe = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), glass.clone());
+    probe.material.envMap = rt.texture;
+    await primer.step(() => renderer.compileAsync(probe, camera, scene));
+    await primer.step(() => reflection.withTwins(probe, () => reflection.compile(probe)));
+    glassProbes.push(probe);
+    streetShots[+night] = rt.texture;
+  } catch (e) { console.warn('Отражение улицы не снято:', e); }
+  shootingStreet = false;
+  if (dayNight.shown !== night) mirrorStreet(); // пока снимали, сменилось время суток
+  else if (streetShots[+night]) glass.envMap = streetShots[+night];
+}
+
 // ---------- Настоящие 3D-модели ----------
 // Подгружаются после открытия сайта и заменяют процедурные машины по мере загрузки.
 let skyEnvMap = null;
+let primer = null, lod = null; // подготовка моделей по кускам и выбор «лёгкая или полная» для каждой машины
 const parkedObjs = [];
 const decorObjs = [];
 let modelCredits = [];
 // Ещё и «?lo» в адресе — облегчённые модели и без тяжёлой массовки, как на телефоне.
 const lowQuality = new URLSearchParams(location.search).has('lo');
-
-// Шейдеры новой машины собираем заранее и без остановки кадров (compileAsync), сразу в двух вариантах:
-// для экрана и для прохода отражения в полу. Иначе они собирались бы в первом кадре с этой машиной — заметный «подвис».
-async function warm(group) {
-  try {
-    const jobs = [renderer.compileAsync(group, camera, scene)];
-    const rt = showroom.floor.getRenderTarget?.() ?? showroom.floor.renderTarget;
-    if (rt) {
-      reflection.withTwins(group, () => {
-        renderer.setRenderTarget(rt);
-        jobs.push(renderer.compileAsync(group, camera, scene));
-        renderer.setRenderTarget(null);
-      });
-    }
-    await Promise.all(jobs);
-  } catch (e) {
-    console.warn('compile:', e);
-  }
-}
 
 function swapIn(root, built, extra = {}) {
   for (const old of [...root.children]) {
@@ -386,82 +439,8 @@ function swapIn(root, built, extra = {}) {
     old.traverse((n) => n.geometry?.dispose());
   }
   root.add(built.group);
-  // на ковре тень обычной машины должна лежать поверх него, а не под ним
-  const up = root.parent === scene ? showroom.groundY(root.position.x, root.position.z) : 0;
-  if (up) built.group.traverse((o) => { if (o.name === 'shadow') { o.position.y += up; o.updateMatrix(); } });
   root.motion=built.motion;
-  root.userData.normal = built.group;
-  reflection?.invalidate();
   Object.assign(root.userData, { paints: built.paints, lowers: built.lowers, paint: built.paints[0] || root.userData.paint }, extra);
-}
-
-async function loadModels() {
-  const list = await loadManifest();
-  modelCredits = list;
-  const byId = new Map(list.map((m) => [m.id, m]));
-  const lo = mobile || new URLSearchParams(location.search).has('lo');
-  const file = (m) => (lo && m.lo ? m.lo : m.file);
-  const status = $('#models-status');
-  const todo = carObjs.filter((o) => !o.decor && byId.has(o.spec.id));
-  let done = 0;
-  const progress = () => {
-    status.textContent = `${t('models')} ${done}/${todo.length}`;
-    status.classList.toggle('show', done < todo.length);
-  };
-  if (todo.length) progress();
-  await Promise.all(
-    todo.map(async (o) => {
-      try {
-        const src = await loadGLB(file(byId.get(o.spec.id)));
-        await driveOver();
-        const built = buildModelCar(src, o.spec, { color: o.spec.colors[o.colorIndex] });
-        await warm(built.group);
-        swapIn(o.root, built);
-        if(state==='card' && carObjs[current]===o) doorControl(o.root);
-        const i = carObjs.indexOf(o);
-        setCarColor(o.root, o.spec.colors[o.colorIndex]);
-        setupTwoTone(o.root);
-        o.root.traverse((n) => (n.userData.pick = { type: 'car', index: i }));
-        o.ready = true; // на этом месте уже можно показывать машину «4K»
-      } catch (e) {
-        console.warn('3D-модель не загрузилась:', o.spec.id, e);
-      }
-      done++;
-      progress();
-    }),
-  );
-  // Остальные машины зала и машины на парковке — копии тех же моделей (геометрия общая, лишнего трафика нет).
-  const rest = [...decorObjs, ...parkedObjs];
-  // файлы качаем одновременно (каждая модель — один раз, копии берут её из кэша)
-  await Promise.all([...new Set(rest.map((p) => p.model))].filter((id) => byId.has(id)).map((id) => loadGLB(file(byId.get(id))).catch(() => {})));
-  for (const p of rest) {
-    const car = BASES.find((c) => c.id === p.model);
-    if (!car || !byId.has(p.model)) continue;
-    try {
-      const src = await loadGLB(file(byId.get(p.model)));
-      await driveOver();
-      const spec = p.decor ? p.spec : { ...car, L: p.spec.L, W: p.spec.W, twoTone: 0, colors: p.spec.colors };
-      const built = buildModelCar(src, spec, { ...(p.sky && { envMap: skyEnvMap }), color: spec.colors[p.colorIndex ?? 0] });
-      await warm(built.group);
-      swapIn(p.root, built);
-      if (p.decor) {
-        // цвет могли сменить, пока модель собиралась; нажимаемость переносим на новую модель
-        setCarColor(p.root, p.spec.colors[p.colorIndex]);
-        if (p.spec.twoTone) setupTwoTone(p.root);
-        const index = carObjs.indexOf(p);
-        p.root.traverse((n) => (n.userData.pick = { type: 'car', index }));
-        p.ready = true;
-      }
-      await new Promise((r) => setTimeout(r, 0)); // между машинами отдаём кадр, чтобы прогулка не дёргалась
-    } catch (e) {
-      console.warn('3D-модель не загрузилась:', p.model, e);
-    }
-  }
-}
-
-// Во время тест-драйва и осмотра вплотную машины в зале не подменяем: подготовка новой модели дала бы рывок.
-async function driveOver() {
-  while (state === 'drive' || state === 'look') await new Promise((r) => setTimeout(r, 300));
 }
 
 // ---------- Метки над машинами ----------
@@ -1074,6 +1053,41 @@ function timeTip() {
   }
 }
 
+// Погода: одна на прогулку и на поездку
+const SKIES = {
+  clear: '<circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" />',
+  cloudy: '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 11.6 3.5 3.5 0 0 0 7 18.5z" />',
+  rain: '<path d="M7 14.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 7.6 3.5 3.5 0 0 0 7 14.5zM8.5 17.5l-1 3M12.5 17.5l-1 3M16.5 17.5l-1 3" />',
+  storm: '<path d="M7 14.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 7.6 3.5 3.5 0 0 0 7 14.5zM12.8 12.5l-2.6 4.4h3.4l-2.2 4.4" />',
+  snow: '<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.8 4.6 12 6.6l2.2-2M9.8 19.4l2.2-2 2.2 2" />',
+  fog: '<path d="M4 8h13M7 12h13M4 16h11M18 16h2M4 20h13" />',
+};
+function setWeather(kind, instant = false) {
+  weather.set(kind, instant);
+  weatherTip();
+}
+const nextWeather = () => { setWeather(WEATHER[(WEATHER.indexOf(weather.kind) + 1) % WEATHER.length]); toast(t(`w_${weather.kind}`)); };
+function weatherTip() {
+  if (!weather) return;
+  const text = `${t('weather')}: ${t(`w_${weather.kind}`)} (P)`;
+  for (const b of [$('#tool-weather'), $('#drive-ui [data-drive="weather"]')]) {
+    b.setAttribute('aria-label', text);
+    b.title = text;
+    $('svg', b).innerHTML = SKIES[weather.kind];
+  }
+  for (const b of $$('#weather-menu [data-weather]')) { b.setAttribute('aria-checked', String(b.dataset.weather === weather.kind)); $('span', b).textContent = t(`w_${b.dataset.weather}`); }
+}
+// Меню открывается рядом с нажатой кнопкой; без аргумента — закрыть
+function weatherMenu(from) {
+  const m = $('#weather-menu');
+  if (!from || !m.hidden) { m.hidden = true; return; }
+  const r = from.getBoundingClientRect(), side = from.id === 'tool-weather';
+  m.hidden = false;
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = `${clamp(side ? r.left - w - 10 : r.right - w, 8, innerWidth - w - 8)}px`;
+  m.style.top = `${clamp(side ? r.top : r.bottom + 8, 8, innerHeight - h - 8)}px`;
+}
+
 function doorControl(root,toggle=false){
   const button=$('[data-act="doors"]');
   button.hidden=!root.motion?.doors;
@@ -1154,6 +1168,7 @@ async function buildDriveCar(i) {
   }
   setCarColor(root, o.spec.colors[o.colorIndex]);
   if (o.spec.twoTone) setupTwoTone(root);
+  if (drivePlace === 'yard') root.traverse((n) => { if (n.isMesh && n.name !== 'shadow') n.receiveShadow = true; }); // во дворе — то же солнце, что у стоящих рядом машин
   return root;
 }
 
@@ -1175,10 +1190,12 @@ async function startDrive(i) {
   try {
     const [lib, root] = await Promise.all([import('./drive.js'), buildDriveCar(i), wait(240)]);
     if (job !== driveJob) return;
-    drive ??= lib.createDrive({ renderer, ui: $('#drive-ui'), skyTex: showroom.skyTex, sound, t, yard: { scene, solids: portals.colliders, prepare: seeStreet } });
+    drive ??= lib.createDrive({ renderer, ui: $('#drive-ui'), skyTex: showroom.skyTex, sound, t, weather, yard: { scene, cars: () => [...carObjs.map((o) => ({ root: o.root, spec: o.spec })), ...lod.cars.filter((c) => c.sky)], prepare: seeStreet } });
     reflection.skip([...portals.yard.parts, drive.root]);
     if (drivePlace === 'yard') roam(i);
-    await drive.show(root, carObjs[i].spec, { k: dayNight.k, env: skyEnvMap }, drivePlace);
+    await drive.show(root, carObjs[i].spec, { k: dayNight.k, env: skyEnvMap }, drivePlace, carObjs[i].model || carObjs[i].spec.id);
+    if (job !== driveJob) return;
+    if (roaming >= 0) await lod.settle(eye.position, 4000); // машины у старта — сразу полные
     if (job !== driveJob) return;
     $('#drive-ui .dh-keys').textContent = t(touch ? 'driveHintTouch' : 'driveHint');
     document.body.classList.add('driving');
@@ -1197,6 +1214,7 @@ async function startDrive(i) {
 // Мгновенный выход (без затемнения): обратно в зал, к той же карточке.
 function endDrive() {
   if (state !== 'drive') return;
+  weatherMenu();
   driveJob++;
   drive?.stop();
   if (roaming >= 0) roam(-1);
@@ -1514,10 +1532,21 @@ function buildUI() {
     if (action === 'exit') stopDrive();
     else if (action === 'camera') drive?.cycleView();
     else if (action === 'reset') drive?.reset();
+    else if (action === 'strobe') drive?.setStrobes(!drive.strobe);
     else if (action === 'place') switchDrive();
     else if (action === 'time') setNight(!dayNight.night);
+    else if (action === 'weather') weatherMenu(b);
     else if (action === 'sound') setSound(!sound.enabled);
   });
+  $('#tool-weather').addEventListener('click', (e) => weatherMenu(e.currentTarget));
+  $('#weather-menu').innerHTML = WEATHER.map((k) => `<button type="button" role="menuitemradio" data-weather="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${SKIES[k]}</svg><span></span></button>`).join('');
+  $('#weather-menu').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-weather]');
+    if (!b) return;
+    setWeather(b.dataset.weather);
+    weatherMenu();
+  });
+  addEventListener('pointerdown', (e) => { if (!e.target.closest?.('#weather-menu, #tool-weather, [data-drive="weather"]')) weatherMenu(); }, true);
 
   addEventListener('keydown', (e) => {
     if ($('#modal').classList.contains('show')) {
@@ -1533,6 +1562,7 @@ function buildUI() {
       else if (e.code === 'KeyF') toggleFullscreen();
       else if (e.code === 'KeyN') setNight(!dayNight.night);
       else if (e.code === 'KeyO') setSound(!sound.enabled);
+      else if (e.code === 'KeyP') nextWeather();
       return;
     }
     if (state === 'look') {
@@ -1552,6 +1582,7 @@ function buildUI() {
     if (e.code === 'KeyF') return toggleFullscreen();
     if (e.code === 'KeyN') return setNight(!dayNight.night);
     if (e.code === 'KeyO') return setSound(!sound.enabled);
+    if (e.code === 'KeyP') return nextWeather();
     if (state === 'intro' && (e.code === 'Enter' || e.code === 'Space')) return enter();
     if (state !== 'walk' && state !== 'card') return;
     if (state==='card' && e.code==='KeyH' && !e.repeat) {
@@ -1584,6 +1615,7 @@ function applyLang() {
   tip('#tool-map', `${t('map')} (M)`);
   tip('#tool-tour', `${t('tour')} (T)`);
   timeTip();
+  weatherTip();
   syncSound();
   for (const [id, key] of [['camera', 'driveCam'], ['reset', 'driveReset'], ['place', 'drivePlace']]) {
     const b = $(`#drive-ui [data-drive="${id}"]`);
@@ -1636,6 +1668,7 @@ const governor = (() => {
     reflEvery = every;
     applyReflection();
   };
+  if (mobile) { level = 1; reflEvery = LEVELS[1][1]; } // телефон начинает с отражения через кадр: иначе первые секунды идут рывками
   return {
     get level() { return level; },
     get ratio() { return renderer.getPixelRatio(); },
@@ -1699,6 +1732,8 @@ function loop() {
   }
   if (state === 'look') { // зал стоит на месте, рисует js/look.js
     dayNight.update(dt);
+    primer.work();
+    lod.update(camera.position, carObjs[current]?.root);
     hall4k?.update(current);
     if (dayNight.moving) look?.redraw();
     if (look?.active) look.frame(dt);
@@ -1718,16 +1753,20 @@ function loop() {
   if (state === 'drive') {
     dayNight.update(dt);
     sound.update(dt, { z: 10, speed: 0, walking: false });
+    if (roaming >= 0) { primer.work(); lod.update(eye.position, null, mobile ? 1.5 : 2.6); } // едем быстро — полные модели готовим издалека
     if (drive?.ready) drive.frame(dt, { k: dayNight.k, env: skyEnvMap });
     return;
   }
   dayNight.update(dt);
   sound.update(dt, { z: space === 'street' ? 10 : camera.position.z, speed: Math.hypot(controls.vel.x, controls.vel.z), walking: state === 'walk' && controls.enabled && controls.moving });
   tour.update(dt);
+  primer.work();
+  lod.update(eye.position, state === 'card' ? carObjs[current]?.root : null);
   hall4k?.update(want4k(dt));
   showroom.update(dt, time, camera.position);
   minimap.update();
   updateLabels();
+  weather.update(dt, eye.position, { indoor: !onStreet(), k: dayNight.k });
   renderer.render(scene, camera);
 }
 
@@ -1743,6 +1782,7 @@ window.__abozor = {
   get decor() { return decorObjs; },
   get governor() { return governor; },
   get reflection() { return reflection; },
+  get lod() { return lod; },
   viewpoint: (i) => viewpoint(i),
   colliders,
   ZONES, isFree, nearestFree, goPoint, goZone, setMap,
@@ -1754,6 +1794,8 @@ window.__abozor = {
   get tour() { return tour; },
   get dayNight() { return dayNight; },
   get sound() { return sound; },
+  get weather() { return weather; },
+  setWeather,
   setNight,
   setSound,
   setArKind(k) { arKind = k; if (state === 'card') renderCard(); },

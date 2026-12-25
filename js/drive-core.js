@@ -29,10 +29,18 @@ export function makeTrack(nodes = NODES, step = 2) {
     const a = dense[i - 1], b = dense[i % dense.length];
     len.push(len[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
   }
-  return finish(dense, len, step);
+  const track = finish(dense, len, step), out = { deep: 0, nx: 0, nz: 0 };
+  // Ограждение кольца — ровная линия на отступе ROAD.wall от оси.
+  track.touch = (x, z, r, hint) => {
+    const i = nearest(track, x, z, hint), q = track.pts[i], lat = lateral(track, i, x, z), deep = Math.abs(lat) + r - ROAD.wall;
+    if (deep <= 0) return null;
+    out.deep = deep; out.nx = -q.nx * Math.sign(lat); out.nz = -q.nz * Math.sign(lat);
+    return out;
+  };
+  return track;
 }
 
-// Равные отрезки с касательной и нормалью. У каждой точки — сколько места влево и вправо: wl, wr до ограждения, hl, hr до края асфальта.
+// Равные отрезки с касательной и нормалью. hl, hr — от оси до края асфальта слева и справа.
 function finish(dense, len, step) {
   const length = len[dense.length];
   const count = Math.round(length / step);
@@ -51,25 +59,14 @@ function finish(dense, len, step) {
     p.tz = (b.z - a.z) / l;
     p.nx = p.tz; // нормаль влево
     p.nz = -p.tx;
-    p.wl = p.wr = ROAD.wall;
     p.hl = p.hr = ROAD.half;
   }
   return { pts, length, lane: -2.8 };
 }
 
-const inside = (r, x, z) => x > r[0] && x < r[2] && z > r[1] && z < r[3];
-// Можно ли здесь ехать: внутри разрешённых прямоугольников и не в предмете.
-export function openAt(route, solids, x, z) {
-  if (!route.area.some((r) => inside(r, x, z))) return false;
-  return !solids.some((c) => {
-    if (c.type === 'circle') return Math.hypot(x - c.x, z - c.z) < c.r;
-    const dx = x - c.x, dz = z - c.z, co = Math.cos(c.rot || 0), si = Math.sin(c.rot || 0);
-    return Math.abs(dx * co - dz * si) < c.hx && Math.abs(dx * si + dz * co) < c.hz;
-  });
-}
-
-// Замкнутый маршрут из прямых и дуг. Место по сторонам измеряем по самому двору — стены, ограждения, стоящие машины.
-export function makeRoute(route, { solids = [], bumps = [], stones = [], stone }, step = 1) {
+// Замкнутый маршрут из прямых и дуг: по нему считаются круги, рисуется схема и возвращает на дорогу «R». Ехать можно где угодно.
+// field — план предметов (drive-solid.js), raised — приподнятые места: [x0, z0, x1, z1, высота].
+export function makeRoute(route, { field, bumps = [], stones = [], stone, raised = [] }, step = 1) {
   const C = route.corners, n = C.length, dense = [[route.x, route.start]];
   for (let i = 0; i < n; i++) {
     const [x, z, R] = C[i], a = C[(i - 1 + n) % n], b = C[(i + 1) % n];
@@ -82,21 +79,18 @@ export function makeRoute(route, { solids = [], bumps = [], stones = [], stone }
   }
   const len = [0];
   for (let i = 1; i <= dense.length; i++) { const a = dense[i - 1], b = dense[i % dense.length]; len.push(len[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1])); }
-  const track = finish(dense, len, step), P = track.pts, N = P.length;
-  for (const p of P) for (const [key, s] of [['wl', 1], ['wr', -1]]) { let d = 0; while (d < 10 && openAt(route, solids, p.x + p.nx * s * (d + 0.1), p.z + p.nz * s * (d + 0.1))) d += 0.1; p[key] = d; }
-  for (const key of ['wl', 'wr']) for (let pass = 0; pass < 2; pass++) { // к узкому месту сужаемся плавно: машину отводит, а не отбрасывает
-    for (let i = 0; i < 2 * N; i++) P[(i + 1) % N][key] = Math.min(P[(i + 1) % N][key], P[i % N][key] + step * 0.3);
-    for (let i = 2 * N; i > 0; i--) P[(i - 1) % N][key] = Math.min(P[(i - 1) % N][key], P[i % N][key] + step * 0.3);
-  }
-  for (const p of P) p.hl = p.hr = Infinity; // обочины нет: асфальт от стены до стены
+  const track = finish(dense, len, step);
+  for (const p of track.pts) p.hl = p.hr = Infinity; // обочины нет: везде твёрдо
   track.lane = 0;
-  track.assist = 0.45;
+  track.free = true; // едем где хотим: ближайшую точку маршрута ищем по всему кругу
   track.ahead = 3; // повороты тесные: на малом ходу смотрим ближе, чтобы не срезать углы
   track.look = 1.8;
+  track.touch = field.touch;
   // высота неровности под колесом
   track.ground = (x, z) => {
-    if (z > -51 || x > -56 || x < -97) return 0;
     let y = 0;
+    for (const r of raised) if (x > r[0] && x < r[2] && z > r[1] && z < r[3]) y = r[4];
+    if (z > -51 || x > -56 || x < -97) return y;
     for (const b of bumps) { const d = Math.abs(x - b.x); if (d < 0.17 && Math.abs(z - b.z) < b.half + 0.1) y = Math.max(y, 0.058 * (1 - (d / 0.17) ** 2)); }
     for (const s of stones) { const d = (x - s.x) ** 2 + (z - s.z) ** 2, r2 = stone.r ** 2; if (d < r2) y = Math.max(y, stone.h * Math.sqrt(1 - d / r2)); }
     return y;
@@ -143,7 +137,7 @@ export function newCar(track, index, offset = track.lane) {
   const n = track.pts.length, i = ((index % n) + n) % n, p = track.pts[i];
   return {
     x: p.x + p.nx * offset, z: p.z + p.nz * offset, yaw: Math.atan2(-p.tz, p.tx),
-    v: 0, vy: 0, yawRate: 0, gas: 0, pedal: 0, reverseHold: 0, steer: 0, i, lat: offset, offroad: false, hit: 0, accLong: 0, accLat: 0,
+    v: 0, vy: 0, yawRate: 0, gas: 0, pedal: 0, reverse: false, steer: 0, slide: 0, i, lat: offset, offroad: false, hit: 0, accLong: 0, accLat: 0,
     time: 0, lapFrom: null, lap: 0, last: null, best: null, half: false,
     lift: 0, liftV: 0, nod: 0, nodV: 0, sway: 0, swayV: 0, jolt: 0, // кузов на неровностях: высота, клевок, крен и сила толчка
   };
@@ -163,95 +157,106 @@ function ride(s, v, h, track, p) {
   return v;
 }
 
-// Двор тесный: у стены проверяем нос и корму по отдельности, каждый — по месту там, где он находится.
-// Нос, которым едем в стену, отворачивает вдоль неё; остальное просто отодвигает машину.
-function bumpers(s, v, h, track, p) {
-  for (const e of [p.halfL, -p.halfL]) {
-    const fx = Math.cos(s.yaw), fz = -Math.sin(s.yaw), x = s.x + fx * e, z = s.z + fz * e;
-    const i = nearest(track, x, z, s.i), q = track.pts[i], lat = lateral(track, i, x, z), side = Math.sign(lat);
-    const over = Math.abs(lat) + p.halfW * 0.95 - (side > 0 ? q.wl : q.wr);
-    if (over <= 0) continue;
-    const into = (fx * q.nx + fz * q.nz) * side * Math.sign(v), left = fz * q.nx - fx * q.nz; // left — насколько левый бок машины смотрит по нормали
-    const lead = into > 0 && e * v > 0, turn = lead && Math.abs(left) > 0.3 ? 0.65 : 0;
-    s.x -= q.nx * side * over * (1 - turn);
-    s.z -= q.nz * side * over * (1 - turn);
-    if (turn) s.yaw = wrap(s.yaw + clamp((-side * over * turn) / (e * left), -0.06, 0.06));
-    if (!lead) continue;
-    s.hit = Math.max(s.hit, into * Math.abs(v));
-    v *= 1 - Math.min(0.5, into * into * 6 * h);
-    s.vy *= 0.25;
-    if (s.yawRate * side * Math.sign(e * left) > 0) s.yawRate *= 0.5;
+// Столкновение: кузов — ряд кругов вдоль оси и четыре угла. Каждый, кто въехал в предмет, выталкивается наружу, а скорость
+// теряет только ту часть, что направлена в предмет: вдоль стены машина скользит, от удара углом — чуть поворачивается.
+function collide(s, v, h, track, p) {
+  const spots = (p.spots ??= hull(p)), I = (p.halfL * p.halfL + p.halfW * p.halfW) * 0.42;
+  for (let pass = 0; pass < 2; pass++) {
+    let worst = 0, wx = 0, wz = 0, nx = 0, nz = 0;
+    const fx = Math.cos(s.yaw), fz = -Math.sin(s.yaw);
+    for (const [a, b, r] of spots) { // a — вперёд, b — влево
+      const rx = fx * a + fz * b, rz = fz * a - fx * b, c = track.touch(s.x + rx, s.z + rz, r, s.i);
+      if (c && c.deep > worst) { worst = c.deep; wx = rx; wz = rz; nx = c.nx; nz = c.nz; }
+    }
+    if (!worst) break;
+    const arm = wz * nx - wx * nz, share = 1 + (arm * arm) / I, push = worst / share;
+    s.x += nx * push;
+    s.z += nz * push;
+    s.yaw = wrap(s.yaw + clamp((push * arm) / I, -0.05, 0.05));
+    let ux = fx * v + fz * s.vy, uz = fz * v - fx * s.vy;
+    const into = ux * nx + uz * nz + s.yawRate * arm;
+    if (into >= 0) continue;
+    const j = (-into * 1.08) / share;
+    s.hit = Math.max(s.hit, -into);
+    ux += nx * j; uz += nz * j;
+    const tx = -nz, tz = nx, along = ux * tx + uz * tz, rub = Math.sign(along) * Math.min(Math.abs(along), j * 0.12); // трение о стену
+    ux -= tx * rub; uz -= tz * rub;
+    v = ux * fx + uz * fz;
+    s.vy = ux * fz - uz * fx;
+    s.yawRate += (j * arm) / I;
   }
   return v;
 }
+// Очертания кузова: [вперёд, влево, радиус].
+function hull(p) {
+  const r = p.halfW * 0.92, L = p.halfL + 0.1, n = Math.max(2, Math.ceil((2 * L - 2 * r) / (r * 1.1)) + 1), list = [];
+  for (let i = 0; i < n; i++) list.push([-L + r + ((2 * L - 2 * r) * i) / (n - 1), 0, r]);
+  if (!p.moto) for (const a of [1, -1]) for (const b of [1, -1]) list.push([a * (L - 0.28), b * (p.halfW - 0.24), 0.24]);
+  return list;
+}
 
 function sub(s, input, h, track, p) {
-  const throttle = clamp(input.throttle || 0, 0, 1), brake = clamp(input.brake || 0, 0, 1), want = clamp(input.steer || 0, -1, 1);
-  const v0 = s.v;
-  // В узком дворе, пока руль отпущен, машина сама слегка держится проезда.
-  const turn = want || !track.assist || v0 < 1 || !throttle ? want : clamp(autoSteer(s, track), -track.assist, track.assist);
-  s.gas += (throttle - s.gas) * (1 - Math.exp(-h * 7));
-  s.pedal += (brake - s.pedal) * (1 - Math.exp(-h * 13));
-  const mu = s.offroad ? 0.48 : 0.96;
-  const grip = Math.min(p.grip, mu * 9.81);
-  s.reverseHold = brake > 0 && throttle === 0 && Math.abs(v0) < 0.12 ? s.reverseHold + h : (v0 < -0.12 && brake > 0 && throttle === 0 ? s.reverseHold : 0);
-  const reverse = s.reverseHold > 0.45;
-  const drive = Math.min(p.a0, p.powerW / (p.mass * Math.max(5, Math.abs(v0)))) * Math.max(0, 1 - (Math.abs(v0)/p.vmax)**4);
-  let a = reverse ? -3 * s.pedal : s.gas * drive;
-  if (!reverse && v0 > 0) a -= p.brake * s.pedal;
-  if (v0 < 0 && throttle > 0) a = p.brake * s.gas;
-  const drag = 0.16 + 0.00038 * v0*v0 + (s.offroad ? 0.8 : 0);
-  a = clamp(a, -grip, grip);
-  let v = v0 + a*h;
-  if (!reverse && v0 >= 0 && v < 0) v = 0;
-  if (v0 < 0 && throttle > 0 && v > 0) v = 0;
-  v = Math.sign(v)*Math.max(0, Math.abs(v)-drag*h);
-  v = clamp(v, -7, p.vmax);
-  const lockMax = 0.60 / (1 + (Math.abs(v)/18)**1.35);
-  s.steer += (turn*lockMax-s.steer)*(1-Math.exp(-h*(turn ? 5 : 8)));
-  // Relaxation of tire forces: body heading and travel direction are independent.
-  const lateralBudget = Math.sqrt(Math.max(0.5, grip*grip - Math.min(grip*grip, a*a)*0.8));
-  const desiredRate = v*Math.tan(s.steer)/p.wheelbase;
-  const rateLimit = lateralBudget/Math.max(2, Math.abs(v));
-  const targetRate = clamp(desiredRate, -rateLimit, rateLimit);
-  s.yawRate += (targetRate-s.yawRate)*(1-Math.exp(-h*(s.offroad?3:7)));
-  const w = s.yawRate;
-  const sideForce = clamp(-s.vy*7, -lateralBudget, lateralBudget);
-  s.vy += (sideForce - v*w)*h;
-  s.vy = clamp(s.vy, -12, 12);
-  if (Math.abs(v)<0.2) s.vy *= Math.exp(-h*12);
-  s.yaw = wrap(s.yaw + w*h);
-  const fx = Math.cos(s.yaw), fz = -Math.sin(s.yaw);
-  s.x += (fx*v + fz*s.vy)*h;
-  s.z += (fz*v - fx*s.vy)*h;
+  const throttle = clamp(input.throttle || 0, 0, 1), brake = clamp(input.brake || 0, 0, 1), hand = clamp(input.hand || 0, 0, 1), want = clamp(input.steer || 0, -1, 1);
+  const v0 = s.v, speed = Math.abs(v0);
+  s.gas += (throttle - s.gas) * (1 - Math.exp(-h * 18));
+  s.pedal += (brake - s.pedal) * (1 - Math.exp(-h * 25));
+  const wet = track.grip ?? 1; // погода: дождь и снег
+  const grip = Math.min(p.grip, (s.offroad ? 0.48 : 0.96) * 9.81) * wet;
 
-  s.i = nearest(track, s.x, s.z, s.i);
+  // Коробка сама: S на ходу тормозит, а как только машина встала — сразу едет назад. W из заднего хода так же: тормозит и вперёд.
+  if (throttle && !brake && v0 > -0.25) s.reverse = false;
+  else if (brake && !throttle && v0 < 0.25) s.reverse = true;
+  let a = 0, stop = 0; // a — тяга, stop — сила, которая только замедляет
+  if (s.reverse) {
+    if (brake && !throttle) a = -REVERSE.a * s.pedal * Math.max(0, 1 - (v0 / REVERSE.v) ** 2);
+    else if (throttle) stop = p.brake * s.gas;
+  } else {
+    if (throttle) a = s.gas * Math.min(p.a0, p.powerW / (p.mass * Math.max(5, speed))) * Math.max(0, 1 - (speed / p.vmax) ** 4);
+    if (brake) { stop = p.brake * s.pedal; a *= 0.2; }
+  }
+  if (hand) { stop = Math.max(stop, 7.5 * hand); a = 0; }
+  a = clamp(a, -grip, grip);
+  stop = Math.min(stop, grip) + 0.25 + (throttle || (s.reverse && brake) ? 0 : 0.7) + 0.00038 * v0 * v0 + (s.offroad ? 0.8 : 0); // без газа — торможение двигателем
+  let v = v0 + a * h;
+  v = Math.sign(v) * Math.max(0, Math.abs(v) - stop * h);
+  v = clamp(v, -REVERSE.v, p.vmax);
+
+  // Руль. Угол колёс не бывает больше, чем могут удержать шины: иначе после отпускания клавиши машина ещё долго «доворачивала» бы.
+  const q = Math.max(1, Math.abs(v)), hold = 0.92 - 0.26 * clamp((q - 10) / 30, 0, 1);
+  const lock = Math.min(LOCK, Math.atan((p.wheelbase * grip * hold) / (q * q)));
+  const goal = want * lock, back = !want || goal * s.steer < 0 || Math.abs(goal) < Math.abs(s.steer);
+  s.steer += (goal - s.steer) * (1 - Math.exp(-h * (back ? 26 : 15 - 6 * clamp((q - 8) / 25, 0, 1))));
+  if (!want && Math.abs(s.steer) < 1e-4) s.steer = 0;
+  // Машина едет туда, куда смотрят колёса: задняя ось не скользит. Боком сносит только на «ручнике».
+  s.slide += ((hand && v > 5 ? 1 : 0) - s.slide) * (1 - Math.exp(-h * (hand ? 7 : 3.5)));
+  const rate = ((v * Math.tan(s.steer)) / p.wheelbase) * (1 + 0.55 * s.slide);
+  s.yawRate += (rate - s.yawRate) * (1 - Math.exp(-h * 24));
+  const w = s.yawRate, roll = (w * p.wheelbase) / 2 / (1 + (v / 11) ** 2);
+  s.vy += (roll - s.vy) * (1 - Math.exp(-h * (16 - 14 * s.slide))) - v * w * s.slide * 0.8 * h;
+  s.vy = clamp(s.vy, -8, 8);
+  if (!want && Math.abs(w) < 1e-5) s.yawRate = 0;
+  s.yaw = wrap(s.yaw + w * h);
+  const fx = Math.cos(s.yaw), fz = -Math.sin(s.yaw);
+  s.x += (fx * v + fz * s.vy) * h;
+  s.z += (fz * v - fx * s.vy) * h;
+  s.accLat = v * w;
+
+  if (!track.free) place(s, track, p, s.i); // на кольце ограждение считаем от ближайшей точки
+  v = collide(s, v, h, track, p);
+  if (track.ground) v = ride(s, v, h, track, p);
+  s.accLong = (v - v0) / h;
+  s.v = Math.abs(v) < 0.02 && !throttle && !brake ? 0 : v;
+}
+const LOCK = 0.6, REVERSE = { a: 4.6, v: 11 }; // колёса до упора, рад; задний ход: разгон и предел (40 км/ч)
+
+function place(s, track, p, hint) {
+  s.i = nearest(track, s.x, s.z, hint);
   s.lat = lateral(track, s.i, s.x, s.z);
   const at = track.pts[s.i];
   s.offroad = Math.abs(s.lat) > (s.lat > 0 ? at.hl : at.hr) - p.halfW * 0.5;
-  const limit = Math.max(0.15, (s.lat > 0 ? at.wl : at.wr) - p.halfW);
-  if (Math.abs(s.lat) > limit) { // ограждение: не пускаем, гасим скорость и разворачиваем вдоль него
-    const q = track.pts[s.i], side = Math.sign(s.lat), over = s.lat - side * limit;
-    s.x -= q.nx * over;
-    s.z -= q.nz * over;
-    s.lat = side * limit;
-    const into = (fx * q.nx + fz * q.nz) * side * Math.sign(v); // > 0 — едем в ограждение
-    if (into > 0) {
-      s.hit = Math.max(s.hit, into * Math.abs(v));
-      v *= 1 - Math.min(0.5, into * into * 5 * h);
-      s.vy *= 0.25; s.yawRate *= 0.5;
-      let along = Math.atan2(-q.tz, q.tx);
-      if (Math.cos(along - s.yaw) < 0) along = wrap(along + Math.PI);
-      s.yaw = wrap(s.yaw + wrap(along - s.yaw) * Math.min(1, h * (2 + 6 * into)));
-    }
-  }
-  if (track.ground) { v = bumpers(s, v, h, track, p); v = ride(s, v, h, track, p); }
-  s.accLong = (v - v0) / h;
-  s.accLat = sideForce;
-  s.v = v;
 }
 
-// Один кадр. input: { throttle 0…1, brake 0…1, steer −1…1 }. Считаем мелкими шагами — длинный кадр не ломает движение.
+// Один кадр. input: { throttle 0…1, brake 0…1, hand 0…1 (ручник), steer −1…1 }. Считаем мелкими шагами — длинный кадр не ломает движение.
 export function stepCar(s, input, dt, track, p) {
   if (!Number.isFinite(dt) || dt <= 0) return s;
   dt = Math.min(dt, 0.1);
@@ -260,6 +265,7 @@ export function stepCar(s, input, dt, track, p) {
   const before = s.i;
   s.hit = s.jolt = 0;
   for (let k = 0; k < steps; k++) sub(s, input, dt / steps, track, p);
+  if (track.free) place(s, track, p);
   s.time += dt;
   // Круг: пересекли старт по ходу движения, побывав на середине кольца.
   const f = s.i / n;
@@ -276,24 +282,44 @@ export function stepCar(s, input, dt, track, p) {
   return s;
 }
 
-// Передача и обороты 0…1 для звука: внутри передачи обороты растут, при переключении падают.
-const SHIFT = [0, 0.14, 0.26, 0.4, 0.55, 0.72, 1.02];
-export function engineState(v, throttle, p) {
-  const k = Math.abs(v) / p.vmax;
-  const marks = p.gears === 6 ? SHIFT : [0, 0.17, 0.32, 0.5, 0.72, 1.02];
-  let g = 1;
-  while (g < marks.length - 1 && k > marks[g]) g++;
-  const lo = marks[g - 1], hi = marks[g];
-  const inGear = clamp((k - lo) / (hi - lo), 0, 1);
-  const base = g === 1 ? inGear : 0.42 + 0.58 * inGear;
-  const idleRev = k < 0.02 ? 0.45 * throttle : 0; // газ на месте — мотор отзывается
-  return { gear: v < -0.3 ? 'R' : String(g), rpm: clamp(Math.max(base, idleRev), 0, 1) };
+// Мотор и автомат: обороты следуют за скоростью и передачей, при переключении на миг проседают, на газу с места — буксует
+// гидротрансформатор. На движение не влияет, только прибор и звук. top — доля максимальной скорости на пределе передачи.
+const TOPS = { car: [0.15, 0.25, 0.37, 0.52, 0.7, 0.9, 1.25], moto: [0.27, 0.45, 0.64, 0.84, 1.08] };
+const IDLE = 0.13;
+export function makeEngine(p) {
+  const tops = p.moto ? TOPS.moto : TOPS.car, turn = (g, k) => k / tops[g];
+  let g = 0, r = IDLE, shift = 0, rest = 0, load = 0;
+  return {
+    step(dt, v, throttle) {
+      const back = v < -0.3, k = Math.abs(v) / p.vmax;
+      rest -= dt;
+      shift = Math.max(0, shift - dt);
+      if (back) g = 0;
+      else if (rest <= 0) {
+        const up = throttle > 0.1 ? 0.84 : 0.42, down = throttle > 0.1 ? 0.4 : 0.22;
+        if (g < tops.length - 1 && turn(g, k) > up) { g++; shift = 0.17; rest = 0.55; }
+        else if (g > 0 && turn(g, k) < down && turn(g - 1, k) < 0.72) { g--; shift = 0.12; rest = 0.35; }
+      }
+      const gas = shift > 0 ? 0.15 : throttle, slip = IDLE + (g === 0 ? 0.3 * throttle : 0);
+      load += (gas - load) * (1 - Math.exp(-dt * 14));
+      const want = Math.min(1, Math.max(slip, turn(g, back ? k * 1.3 : k) + 0.025 * throttle));
+      r += (want - r) * (1 - Math.exp(-dt * (shift > 0 ? 16 : want > r ? 13 : 9)));
+      return { gear: back ? 'R' : String(g + 1), rpm: clamp((r - IDLE) / (1 - IDLE), 0, 1), load };
+    },
+  };
 }
 
-// Подсказка «куда рулить», чтобы ехать по оси полосы: нужна автотестам и сбросу на дорогу не нужна.
-export function autoSteer(s, track, offset = track.lane, ahead = track.ahead ?? 8) {
-  const n = track.pts.length;
-  const p = track.pts[(s.i + ahead + Math.round(Math.abs(s.v) / (track.look || 6))) % n];
-  const tx = p.x + p.nx * offset - s.x, tz = p.z + p.nz * offset - s.z;
-  return clamp(wrap(Math.atan2(-tz, tx) - s.yaw) * 2.5, -1, 1);
+// Автопилот для проверок (в самой поездке не участвует): рулит на точку впереди и сбавляет перед поворотами.
+export function autoDrive(s, track, p, vmax = 25, offset = track.lane) {
+  const P = track.pts, n = P.length, step = track.length / n, v = Math.abs(s.v);
+  const q = P[(s.i + Math.max(1, Math.round((4 + v * 0.55) / step))) % n];
+  const tx = q.x + q.nx * offset - s.x, tz = q.z + q.nz * offset - s.z, turn = wrap(Math.atan2(-tz, tx) - s.yaw);
+  const lock = Math.min(LOCK, Math.atan((p.wheelbase * Math.min(p.grip, 9.4) * (track.grip ?? 1) * 0.7) / Math.max(1, v * v)));
+  let limit = vmax;
+  for (let d = 2; d < 8 + v * v / 9; d += 2) {
+    const i = s.i + Math.round(d / step), a = P[i % n], b = P[(i + Math.max(1, Math.round(4 / step))) % n];
+    const bend = Math.abs(wrap(Math.atan2(-b.tz, b.tx) - Math.atan2(-a.tz, a.tx))) / Math.max(step, 4);
+    limit = Math.min(limit, Math.sqrt(4.5 * (track.grip ?? 1) / Math.max(bend, 1e-4) + 2 * 5 * Math.max(0, d - 3)));
+  }
+  return { throttle: v < limit ? 1 : 0, brake: v > limit + 1.5 ? 0.6 : 0, hand: 0, steer: clamp(Math.atan((2 * p.wheelbase * Math.sin(turn)) / Math.hypot(tx, tz)) / lock, -1, 1) };
 }

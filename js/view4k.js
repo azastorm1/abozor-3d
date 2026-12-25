@@ -17,7 +17,6 @@ const mobile = matchMedia('(pointer: coarse)').matches;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.localClippingEnabled = true;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(34, 1, 0.02, 1200);
 const id = q.get('car') || 'g63', spec = BASES.find((b) => b.id === id);
@@ -86,7 +85,7 @@ async function init() {
   scene.add(sun);
   resize();
   hall = buildShowroom(scene, renderer, { mobile, skyEnv });
-  reflection = createReflectionTwins(hall.floor, scene);
+  reflection = createReflectionTwins(hall.floor, scene, renderer, camera);
   hall.update(0, 0, camera.position);
   scene.updateMatrixWorld(true);
   hiEnv = await captureEnv(renderer, scene, new THREE.Vector3(STAGE.x, 1.15, STAGE.z), { size: mobile ? 512 : 1024, outside: (b) => b.min.z > -0.6 && b.max.y > -0.5, floor: hall.floor });

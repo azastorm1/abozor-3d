@@ -7,6 +7,11 @@ engines/vtwin.mp3 — valeriocn, «Harley Davidson RoadKing MCJ aftermarket pipe
 engines/s63.mp3   — marcelweiss, «S63 AMG V8 Engine Revs» — https://freesound.org/s/505321/
 engines/v12.mp3   — Janosch-JR, «V12 Engine - Short Rev» — https://freesound.org/s/484191/
 engines/i6.mp3    — dudebrobrodude, «Inline Six» — https://freesound.org/s/466715/
+drive/*.mp3 — петли для тест-драйва (одна запись — несколько оборотов; тон выровнен скриптом tools/engine-loops.py):
+  hy1–hy3 — ladako (555319, см. выше) · cd1, cd2 — inspire153 (873856) · s1–s3 — marcelweiss (505321) · i61 — dudebrobrodude (466715)
+  v1–v3 — Janosch-JR (484191) · ha1–ha4 — valeriocn (869327)
+  la1–la3 — cheesepuff, «Lambo idle and rev» — https://freesound.org/s/112075/
+  ca1, ca2 — NHumphrey, «Car Engine Start, Idle, and Revving» — https://freesound.org/s/200973/
 steps.mp3         — PandaKub, «Walking on Tile with Shoes» — https://freesound.org/s/256904/
 
 Это записи моторов похожего типа, а не именно тех машин, что стоят в зале: на странице карточки звук подстроен по высоте и громкости.

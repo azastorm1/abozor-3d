@@ -16,83 +16,84 @@ import * as THREE from 'three';
 const LIVE = ['opacity', 'emissiveIntensity', 'metalness', 'roughness', 'envMapIntensity', 'clearcoat', 'clearcoatRoughness', 'transmission'];
 const SHARED_COLORS = ['color', 'emissive', 'specularColor', 'sheenColor', 'attenuationColor'];
 
-export function createReflectionTwins(floor, scene) {
+export function createReflectionTwins(floor, scene, renderer, camera) {
   const twins = new Map(); // исходный материал → двойник
-  let meshes = [];
-  let dirty = true;
-  let lastScan = 0;
+  const meshes = [];
+  const collect = (o) => { if (o.isMesh && o !== floor && !o.userData.hi) meshes.push(o); };
   let every = 1; // отражение считаем в каждом n-м кадре (на слабых устройствах — через кадр)
   let tick = 0;
   const saved = [];
-  let stand = null; // машина «4K»: в отражении вместо неё (hi) рисуется обычная (lo) — в полу разницы не видно, а считать вдвое меньше
+  let stand = null; // функция: какие машины заменить в отражении — [вместо чего, что рисовать, …] (js/lod.js)
 
   let unseen = []; // группы, которых в полу не видно: двор и переулок закрыты стенами зала
+
+  // clone() и copy() не переносят правки шейдера (лёгкие копии машин, асфальт)
+  function hooks(t, src) {
+    if (!Object.hasOwn(src, 'onBeforeCompile')) return;
+    t.onBeforeCompile = src.onBeforeCompile;
+    t.customProgramCacheKey = src.customProgramCacheKey;
+  }
 
   function twinOf(src) {
     let t = twins.get(src);
     if (!t) {
       t = src.clone();
+      hooks(t, src);
       for (const k of SHARED_COLORS) if (src[k]?.isColor) t[k] = src[k];
       t.userData = { ...t.userData, srcVersion: src.version };
       twins.set(src, t);
     } else if (t.userData.srcVersion !== src.version) {
       // изменилось что-то, из-за чего материал пересобирается: копируем всё заново
       t.copy(src);
+      hooks(t, src);
       for (const k of SHARED_COLORS) if (src[k]?.isColor) t[k] = src[k];
       t.userData.srcVersion = src.version;
       t.needsUpdate = true;
     }
     for (const k of LIVE) if (k in src) t[k] = src[k];
     t.envMap = src.envMap;
-    t.clippingPlanes = src.clippingPlanes;
-    t.clipIntersection = src.clipIntersection;
     t.visible = src.visible;
     return t;
-  }
-
-  function scan() {
-    meshes = [];
-    scene.traverse((o) => {
-      if (o.isMesh && o !== floor && !o.userData.hi) meshes.push(o);
-    });
-    dirty = false;
-    lastScan = performance.now();
   }
 
   const original = floor.onBeforeRender;
   floor.onBeforeRender = function (renderer, scn, camera) {
     if (every === 0) return; // отражение выключено (самая слабая ступень качества)
     if (every > 1 && tick++ % every !== 0) return; // в пропущенных кадрах пол показывает прошлое отражение
-    const now = performance.now();
-    if (dirty || now - lastScan > 2000) scan();
-    saved.length = 0;
+    // Вместо полных моделей — лёгкие копии: в размытом отражении разницы не видно, а считать в разы меньше.
+    const pairs = stand?.() ?? [];
+    for (let i = 0; i < pairs.length; i += 2) { pairs[i].visible = false; pairs[i + 1].visible = true; }
+    const hid = unseen.filter((o) => o.visible);
+    for (const o of hid) o.visible = false;
+    meshes.length = saved.length = 0;
+    scene.traverseVisible(collect);
     for (const o of meshes) {
       const m = o.material;
       saved.push(m);
-      if (!o.visible) continue;
       o.material = Array.isArray(m) ? m.map(twinOf) : twinOf(m);
     }
     // Мировые матрицы уже посчитаны основным проходом этого кадра — второй раз обходить всю сцену не нужно.
     const auto = scn.matrixWorldAutoUpdate;
     scn.matrixWorldAutoUpdate = false;
-    if (stand) { stand.hi.visible = false; stand.lo.visible = true; }
-    const hid = unseen.filter((o) => o.visible);
-    for (const o of hid) o.visible = false;
     try {
       original.call(this, renderer, scn, camera);
     } finally {
       for (const o of hid) o.visible = true;
-      if (stand) { stand.hi.visible = true; stand.lo.visible = false; }
+      for (let i = 0; i < pairs.length; i += 2) { pairs[i].visible = true; pairs[i + 1].visible = false; }
       scn.matrixWorldAutoUpdate = auto;
       for (let i = 0; i < meshes.length; i++) meshes[i].material = saved[i];
     }
   };
 
   return {
-    // Вызывать, когда в сцене добавились или заменились объекты (загрузилась модель и т. п.)
-    invalidate() { dirty = true; },
-    // Машина hi видна в зале, lo — только в отражении; без аргументов — всё как обычно.
-    stand(hi, lo) { stand = hi ? { hi, lo } : null; dirty = true; },
+    // Сцена изменилась — посчитать отражение в ближайшем кадре
+    invalidate() { tick = 0; },
+    set stand(fn) { stand = fn; },
+    // Собрать шейдеры модели для прохода отражения (вызывать внутри withTwins)
+    compile(group) {
+      renderer.setRenderTarget(floor.getRenderTarget());
+      try { return renderer.compileAsync(group, camera, scene); } finally { renderer.setRenderTarget(null); }
+    },
     // Эти группы в отражение не попадают.
     skip(list) { unseen = list; },
     // Выполнить fn(), пока у мешей root вместо материалов стоят двойники (чтобы прогреть шейдеры прохода отражения).

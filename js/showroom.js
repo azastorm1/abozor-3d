@@ -4,8 +4,12 @@ import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import * as T from './textures.js';
 import { buildFurniture, firRadius } from './furniture.js';
+import { buildFacade, asphaltMarks } from './facade.js';
+import { buildCity } from './city.js';
+import { groundMaterial } from './ground.js';
 import { buildOutdoor, groundGeo } from './outdoor.js';
-import { HALL, COLUMNS, ZONES, VIP, OFFICE_ROOMS, OFFICE_DEPTH, SHUTTER, ISLAND, DESK, TREE, FURNITURE, ROAD } from './layout.js';
+import { HALL, COLUMNS, ZONES, VIP, OFFICE_ROOMS, OFFICE_DEPTH, SHUTTER, ISLAND, DESK, TREE, FURNITURE, ROAD, ALLEY, SUN } from './layout.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export { HALL };
 
@@ -83,7 +87,7 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     ledPlain: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
     ledCool: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.88, 1.2), toneMapped: false }),
     frame: std(0x17181b, 0.4, 0.6),
-    glassOut: new THREE.MeshStandardMaterial({ color: 0x1d2a33, metalness: 0.9, roughness: 0.04, transparent: true, opacity: 0.38, depthWrite: false, envMap: skyEnv, envMapIntensity: 1.2 }),
+    glassOut: new THREE.MeshStandardMaterial({ color: 0x9aabb4, metalness: 1, roughness: 0.02, transparent: true, opacity: 0.34, depthWrite: false, envMap: skyEnv, envMapIntensity: 1.2 }),
     glassIn: new THREE.MeshStandardMaterial({ color: 0x9aa8b3, metalness: 0.5, roughness: 0.05, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.BackSide }),
     glassOffice: new THREE.MeshStandardMaterial({ color: 0xa8b4bd, metalness: 0.4, roughness: 0.05, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
     sofa: std(0xefece6, 0.95, 0, { map: T.fabricTexture({ base: [240, 236, 230], seed: 66, size: 256, coarse: 3, fuzz: 0.09 }) }),
@@ -182,10 +186,6 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     const w = x1 - x0, h = y1 - y0;
     planeAt(w, h, mat.glassOut, (x0 + x1) / 2, (y0 + y1) / 2, 0.02);
     planeAt(w, h, mat.glassIn, (x0 + x1) / 2, (y0 + y1) / 2, 0.0);
-  }
-  for (let x = minX; x <= maxX + 0.01; x += 3) {
-    if (Math.abs(x) < doorHalf + 0.5) continue;
-    box(0.07, H, 0.14, mat.frame, x, H / 2, 0.04);
   }
   mirrorX((s) => box(0.12, doorH, 0.2, mat.frame, s * doorHalf, doorH / 2, 0.04));
   box(doorHalf * 2 + 0.2, 0.14, 0.2, mat.frame, 0, doorH, 0.04);
@@ -340,13 +340,21 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   const wood = T.woodTexture();
   wood.repeat.set(2.0, 2.8);
   box(8, 0.012, 11.6, new THREE.MeshStandardMaterial({ map: wood, roughness: 0.55 }), -20, 0.006, minZ + 5.8); // верх ниже тени машины (0,02): иначе полосы
-  // Роспись рисуется на холсте ~0,2 с (на телефоне до 0,9 с): не держим ею загрузку, дорисовываем в простое, пока стоит тёплая заливка.
-  const mural = new THREE.MeshBasicMaterial({ color: 0x7d5f46 });
-  const paintMural = () => { mural.map = T.paintedMuralTexture(mobile ? 1536 : 3072); mural.color.set(0xeeeeee); mural.needsUpdate = true; };
-  const whenIdle = () => (window.requestIdleCallback ? requestIdleCallback(paintMural, { timeout: 2500 }) : setTimeout(paintMural, 800));
-  const loaderEl = document.getElementById('loader');
-  if (!loaderEl || loaderEl.classList.contains('done')) whenIdle();
-  else new MutationObserver((_, o) => { if (loaderEl.classList.contains('done')) { o.disconnect(); whenIdle(); } }).observe(loaderEl, { attributes: true, attributeFilter: ['class'] });
+  // Роспись — готовая картинка (рисует её paintedMuralTexture в textures.js, сохраняет tools/mural-bake.mjs). Пока грузится, стоит тёплая
+  // заливка в один пиксель: материал с картинкой с самого начала, поэтому шейдер потом не пересобирается.
+  const blank = document.createElement('canvas');
+  blank.width = blank.height = 1;
+  const bg = blank.getContext('2d');
+  bg.fillStyle = '#867059';
+  bg.fillRect(0, 0, 1, 1);
+  const mural = new THREE.MeshBasicMaterial({ color: 0xeeeeee, map: new THREE.CanvasTexture(blank) });
+  mural.map.colorSpace = THREE.SRGBColorSpace;
+  new THREE.TextureLoader().load(mobile ? 'img/mural-m.webp' : 'img/mural.webp', (tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    mural.map = tex;
+    mural.needsUpdate = true;
+  });
   planeAt(10.6, 4.7, mural, minX + 0.03, 2.65, minZ + 5.8, 0, Math.PI / 2);
   box(8.6, 0.6, 0.6, mat.wallDark, -20, H - 0.3, minZ + 11.6);
   box(0.6, 0.6, 11.6, mat.wallDark, -16, H - 0.3, minZ + 5.8);
@@ -365,15 +373,11 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   // передние углы: стойки закрывают 6 см между витражом и обшивкой
   box(0.14, H, 0.14, mat.frame, minX - 0.03, H / 2, 0.04);
   box(0.14, H, 0.14, mat.frame, maxX + 0.03, H / 2, 0.04);
-  const sign = T.wordmarkTexture({ size: 260, text: '#f2f2f0' });
-  const signH = 2.05;
-  const sm = new THREE.MeshBasicMaterial({ map: sign.texture, transparent: true, color: 0xf4f4f4 });
-  planeAt(signH * sign.aspect, signH, sm, -4, H + 0.9 + 1.15, 0.5);
   // Вечером за вывеской появляется тёплое свечение
   const glowTex = T.glowTexture();
   const additive = (opacity = 0, extra = {}) => new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, ...extra });
-  const signGlow = new THREE.Mesh(new THREE.PlaneGeometry(signH * sign.aspect * 1.7, signH * 2.4), additive(0, { color: 0xffb27a }));
-  signGlow.position.set(-4, H + 0.9 + 1.15, 0.47);
+  const signGlow = new THREE.Mesh(new THREE.PlaneGeometry(32, 4.6), additive(0, { color: 0xffb27a }));
+  signGlow.position.set(-0.4, H + 0.9 + 1.15, 0.497);
   signGlow.visible = false;
   group.add(signGlow);
 
@@ -382,11 +386,8 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   group.add(portal);
   const pd = 1.9;
   const portBack = 0.03, portLen = pd - portBack, portZ = portBack + portLen / 2; // задняя грань не в плоскости стекла, иначе рябь
-  box(1.6, 4.4, portLen, mat.white, -3.0, 2.2, portZ, portal);
-  box(0.7, 4.4, portLen, mat.white, 2.55, 2.2, portZ, portal);
-  box(6.7, 0.8, portLen, mat.white, -0.45, 4.0, portZ, portal);
   const ps = new THREE.MeshBasicMaterial({ map: T.pillarSignTexture() });
-  planeAt(1.3, 1.3, ps, -3.0, 2.7, pd + 0.005);
+  planeAt(1.0, 1.0, ps, -3.2, 2.35, pd + 0.006);
 
   // Проём главной двери: внутри и снаружи можно нажать прямо на него (сетка невидима, её находит только луч нажатия)
   const doorPick = mesh(new THREE.PlaneGeometry(doorHalf * 2, doorH), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), 0, doorH / 2, 0.02);
@@ -397,18 +398,19 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   solid(2.55, portZ, 0.35, portLen / 2, 0, { h: 4.4 });
 
   // Тротуар, асфальт, разметка парковки
-  const paving = T.pavingTexture();
-  const pavingMat = new THREE.MeshStandardMaterial({ map: paving, roughness: 0.9 });
-  mesh(groundGeo(-140, -40, 170, ROAD.parking, -0.03), pavingMat);
-  const asph = T.asphaltTexture();
-  const asphaltMat = new THREE.MeshStandardMaterial({ map: asph, roughness: 0.95 });
+  const pavingMat = groundMaterial('slabs', { roughness: 0.9, bump: 0.8 });
+  mesh(groundGeo(-140, -40, minX - 0.4, ROAD.parking, -0.03), pavingMat);
+  mesh(groundGeo(ALLEY.x1, -40, 170, ROAD.parking, -0.03), pavingMat);
+  const asphaltMat = groundMaterial('asphalt', { roughness: 0.93, bump: 0.9, far: 0.19, mix: 0.4 });
   mesh(groundGeo(-200, ROAD.parking, 200, 309, -0.04, 4), asphaltMat);
-  const line = new THREE.MeshBasicMaterial({ color: 0xd9d9d6 });
-  for (let x = -30; x <= 39; x += 3) {
-    if (Math.abs(x) < 5) continue;
-    planeAt(0.12, 5, line, x, 0.0, 13.5, -Math.PI / 2, 0);
-  }
-  planeAt(80, 0.12, line, 5, 0.0, 11, -Math.PI / 2, 0);
+  mesh(groundGeo(minX - 0.4, -40, ALLEY.x1, ROAD.parking + 0.4, -0.032, 4), asphaltMat); // перед салоном асфальт до самого стекла
+  const apronMat = groundMaterial('pavers', { roughness: 0.82, bump: 1.1, mix: 0.3 });
+  // Разметка стоянки: полосы с поперечиной на конце
+  const line = new THREE.MeshStandardMaterial({ color: 0xd2d0ca, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const strips = [];
+  for (let x = -30; x <= 39; x += 3) if (Math.abs(x) >= 5) strips.push(groundGeo(x - 0.06, 11, x + 0.06, 16.4, -0.025), groundGeo(x - 0.5, 10.94, x + 0.5, 11.06, -0.025));
+  mesh(mergeGeometries(strips), line);
+  asphaltMarks({ group, spots: Array.from({ length: mobile ? 40 : 80 }, (_, i) => [-26 + ((i * 7.37) % 66), 1.2 + ((i * 5.13 + (i % 7) * 0.61) % 29)]).filter(([x, z]) => z > 9.4 || x < -6 || x > 6) });
 
   // Уличные фонари вдоль тротуара: днём тусклые, вечером светятся и подсвечивают тротуар
   const lampHead = new THREE.MeshBasicMaterial({ color: 0x9aa0a6, toneMapped: false });
@@ -435,23 +437,15 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
   }
   // Дорога, газоны, деревья, заборы и указатель у переулка
   const outdoor = buildOutdoor({ group, colliders, mobile, band: mat.band, paving: pavingMat, lampHead, halo: haloMats[0] });
+  const facade = buildFacade({ group, W, H, cx, minX, maxX, doorHalf, white: mat.white, cladding: mat.cladding, band: mat.band, frame: mat.frame, apron: apronMat, groundGeo, mobile });
   lampGlows.push(...outdoor.glows);
   lampGlows.forEach((o) => (o.visible = false));
 
   // Небо и город на горизонте
   const skyTex = T.skyTexture(0);
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(420, 32, 16), new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }));
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(420, 48, 24), new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }));
   sky.renderOrder = -1;
   scene.add(sky);
-  const city = [
-    [-60, 120, 26, 42, 30, 1, '#cbbfa9'],
-    [-20, 105, 34, 36, 22, 2, '#d8d2c6'],
-    [25, 115, 30, 48, 26, 3, '#c2b59f'],
-    [70, 130, 40, 30, 30, 4, '#d6cdbd'],
-    [-100, 140, 40, 26, 40, 5, '#bdb3a2'],
-    [110, 150, 30, 38, 30, 6, '#cfc6b6'],
-    [5, 170, 60, 22, 30, 7, '#b8ada0'],
-  ];
   // Окна домов вечером светятся (emissiveMap; днём интенсивность 0, вид тот же).
   const cityMats = [];
   const cityMat = (tex, seed, w, h, roughness) => {
@@ -461,24 +455,20 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     cityMats.push(m);
     return m;
   };
-  for (const [x, z, w, h, d, seed, base] of city) {
+  const cityTex = (seed, w, h, base) => {
     const tex = T.windowsTexture(seed, { base });
     tex.repeat.set(w / 24, h / 48);
-    box(w, h, d, cityMat(tex, seed, w, h, 0.9), x, h / 2, z);
-  }
-  const concreteFrame = T.windowsTexture(9, { base: '#a9a7a2', win: '#555a5f' });
-  concreteFrame.repeat.set(30 / 24, 40 / 48);
-  box(30, 40, 18, cityMat(concreteFrame, 9, 30, 40, 0.95), -18, 20, 78);
-  const crane = std(0xd9a52b, 0.6);
-  for (const [x, z, h, jib] of [[-6, 80, 58, 30], [-34, 90, 50, 24]]) {
-    box(1.2, h, 1.2, crane, x, h / 2, z);
-    box(jib, 1.0, 1.0, crane, x - jib * 0.3, h - 2, z);
-    box(1.6, 2.2, 1.6, crane, x, h + 1, z);
-  }
+    return cityMat(tex, seed, w, h, 0.9);
+  };
+  const town = buildCity({ group, mobile, sun: new THREE.Vector3(...SUN).normalize(), box, cityMat: cityTex });
+  // Дымка: дальние дома светлее и голубее. В зале расстояния малы, его она не касается.
+  scene.fog = new THREE.Fog(0xc4d2de, 60, 620);
+  const fogDay = new THREE.Color(0xc4d2de), fogEve = new THREE.Color(0x3a3f5c);
 
   // День и вечер: k от 0 до 1. Меняются только цвета, текстуры и яркость — набор материалов и ламп тот же,
   // поэтому шейдеры не пересобираются и переход идёт без рывка.
-  const eveTint = new THREE.Color(0.34, 0.42, 0.7);
+  const warm = new THREE.Color(0.86, 0.8, 0.73); // асфальт на солнце теплее, чем на снимке материала
+  const eveTint = new THREE.Color(0.52, 0.52, 0.66);
   const cityEveTint = new THREE.Color(0.17, 0.21, 0.38); // дома вечером темнее: окна должны светиться, а не стены
   const tint = new THREE.Color();
   const cityTint = new THREE.Color();
@@ -488,7 +478,11 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     skyTex.userData.paint(k);
     tint.setRGB(1, 1, 1).lerp(eveTint, k);
     pavingMat.color.copy(tint);
-    asphaltMat.color.copy(tint).multiplyScalar(0.92);
+    asphaltMat.color.copy(tint).multiply(warm);
+    apronMat.color.copy(tint);
+    scene.fog.color.lerpColors(fogDay, fogEve, k);
+    town.setTime(tint);
+    facade.setTime(k);
     outdoor.setTime(tint, k);
     cityTint.setRGB(1, 1, 1).lerp(cityEveTint, k);
     for (const m of cityMats) { m.color.copy(cityTint); m.emissiveIntensity = 1.5 * k * k; }
@@ -507,12 +501,14 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     podium,
     floor,
     setTime,
+    prepareSky: () => skyTex.userData.prepare(),
     // высота пола в точке: ковёр VIP-зоны лежит на полу (box выше: толщина 2,4 см)
     groundY: (x, z) => (Math.abs(x - vx) < (vw - 0.2) / 2 && Math.abs(z - (minZ + 6.6)) < 6.3 ? 0.024 : 0),
     skyTex, // то же небо видно в тест-драйве: вечер перекрашивает его один раз
     pavingMat,
     asphaltMat,
     doorPick,
+    glassOut: mat.glassOut,
     deskPos: new THREE.Vector3(DESK.x, 1.5, DESK.z),
     update(dt, t, cam) {
       podium.rotation.y += dt * 0.12;
@@ -595,7 +591,7 @@ export function buildSkyEnv(renderer, k = 0) {
   // Linear HDR sources for the filtered reflection map only.
   const sun=new THREE.Mesh(new THREE.SphereGeometry(0.74,24,12),
     new THREE.MeshBasicMaterial({color:new THREE.Color(32,27,21).multiplyScalar((1-k)**2)}));
-  sun.position.set(-15,20,22.5);
+  sun.position.set(...SUN).multiplyScalar(0.5);
   if(k<0.95) s.add(sun);
   const block=new THREE.BoxGeometry(1,1,1);
   const facade=new THREE.MeshBasicMaterial({color:new THREE.Color(.19,.21,.24).multiplyScalar(1-.8*k)});

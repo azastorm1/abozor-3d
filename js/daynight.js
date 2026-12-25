@@ -3,6 +3,7 @@
 // Карты отражений (интерьер и небо) подменяются на середине перехода, пока сцена на секунду чуть тусклее.
 import * as THREE from 'three';
 import { buildInteriorEnv, buildSkyEnv } from './showroom.js';
+import { SUN_GAIN } from './sunlight.js';
 
 const DURATION = 1.8; // секунд на переход
 
@@ -17,7 +18,7 @@ export function createDayNight({ renderer, scene, hemi, sun, showroom, interiorD
   const hemiGround = [C(0x3a3936), C(0x23252e)];
   const sunColor = [C(0xfff2de), C(0x9fb6ff)];
 
-  // Карты вечера строятся при первом переключении (около 0,1 с) — на старте их не ждём.
+  // Карты вечера готовит prepare() в фоне; если переключили раньше — строятся на месте (около 0,1 с).
   function swapEnvs(toNight) {
     interiorNight ??= buildInteriorEnv(renderer, true);
     skyNight ??= buildSkyEnv(renderer, 1);
@@ -38,12 +39,19 @@ export function createDayNight({ renderer, scene, hemi, sun, showroom, interiorD
     hemi.intensity = 0.75 - 0.13 * e;
     sun.color.lerpColors(sunColor[0], sunColor[1], e);
     sun.intensity = 1.2 - 0.9 * e;
+    if (sun.castShadow) sun.shadow.radius = SUN_GAIN + (0.7 - SUN_GAIN) * e; // вечером вместо солнца слабый лунный свет
     scene.environmentIntensity = 1 - 0.3 * Math.sin(Math.PI * e);
     showroom.setTime(e);
     if (e >= 0.5 !== envNight) swapEnvs(e >= 0.5);
   }
 
   return {
+    // Заранее, по кускам: вечерние карты отражений
+    async prepare(step) {
+      await step(() => { skyNight ??= buildSkyEnv(renderer, 1); });
+      await step(() => { interiorNight ??= buildInteriorEnv(renderer, true); });
+      await step(() => showroom.prepareSky?.());
+    },
     get night() { return target === 1; },
     get k() { return k; },
     get moving() { return k !== target; },

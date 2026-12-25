@@ -1,5 +1,6 @@
 // Процедурные текстуры (canvas): бетон, дерево, ковёр, вывески, номера, панно.
 import * as THREE from 'three';
+import { SUN } from './layout.js';
 
 export const FONT = '"Montserrat", "Segoe UI", system-ui, sans-serif';
 export const RED = '#c62839';
@@ -451,15 +452,42 @@ export function muralTexture() {
 }
 
 // Фасады городских домов: сетка окон.
+// Стена жилого дома: 24 × 48 м, окно каждые 2,8 м, этаж 3 м. Та же сетка окон — у litWindowsTexture.
 export function windowsTexture(seed = 1, { base = '#cbbfa9', win = '#3f4a55' } = {}) {
-  const [c, g] = mk(256, 512);
+  const [c, g] = mk(512, 1024);
   g.fillStyle = base;
-  g.fillRect(0, 0, 256, 512);
+  g.fillRect(0, 0, 512, 1024);
   const r = rng(seed);
-  for (let y = 12; y < 512; y += 32) {
-    for (let x = 10; x < 256; x += 30) {
-      g.fillStyle = r() > 0.85 ? '#9fb4c4' : win;
-      g.fillRect(x, y, 18, 20);
+  for (let i = 0; i < 26; i++) { // потёки и выгоревшие места
+    const x = r() * 512, w = 6 + r() * 40, y = r() * 700, h = 120 + r() * 300, q = g.createLinearGradient(0, y, 0, y + h), a = r() > 0.5 ? '255,250,240' : '70,60,50';
+    q.addColorStop(0, `rgba(${a},0.10)`);
+    q.addColorStop(1, `rgba(${a},0)`);
+    g.fillStyle = q;
+    g.fillRect(x, y, w, h);
+  }
+  const col = Array.from({ length: 9 }, () => r()); // стояки: где балконы
+  for (let y = 24, f = 0; y < 1024; y += 64, f++) {
+    g.fillStyle = 'rgba(60,52,44,0.28)';
+    g.fillRect(0, y - 14, 512, 2); // стык панелей
+    for (let x = 20, n = 0; x < 512; x += 60, n++) {
+      g.fillStyle = 'rgba(60,52,44,0.16)';
+      g.fillRect(x - 13, y - 14, 2, 64);
+      g.fillStyle = 'rgba(30,26,22,0.45)';
+      g.fillRect(x - 2, y - 3, 40, 45); // тень откоса
+      const q = g.createLinearGradient(0, y, 0, y + 40), sky = r();
+      q.addColorStop(0, sky > 0.8 ? '#a9bfce' : sky > 0.5 ? '#6f8494' : win);
+      q.addColorStop(1, sky > 0.8 ? '#6d808e' : '#2c343c');
+      g.fillStyle = q;
+      g.fillRect(x, y, 36, 40);
+      if (r() > 0.55) { g.fillStyle = `rgba(${r() > 0.5 ? '232,224,208' : '196,170,140'},${0.35 + r() * 0.4})`; g.fillRect(x, y, 8 + r() * 14, 40); } // шторы
+      g.fillStyle = '#e6e3dc';
+      g.fillRect(x, y, 36, 2); g.fillRect(x, y + 38, 36, 3); g.fillRect(x, y, 2, 40); g.fillRect(x + 34, y, 2, 40); g.fillRect(x + 21, y, 2, 40);
+      if (col[n] > 0.62 && f) { // остеклённый балкон
+        g.fillStyle = r() > 0.5 ? '#d9d4c8' : '#b7ad9c';
+        g.fillRect(x - 6, y + 22, 48, 24);
+        g.fillStyle = 'rgba(0,0,0,0.3)';
+        g.fillRect(x - 6, y + 46, 48, 4);
+      } else if (r() > 0.8) { g.fillStyle = '#eceae5'; g.fillRect(x + 40, y + 18, 13, 10); g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x + 40, y + 28, 13, 3); } // кондиционер
     }
   }
   return toTex(c, { repeat: true });
@@ -468,7 +496,7 @@ export function windowsTexture(seed = 1, { base = '#cbbfa9', win = '#3f4a55' } =
 // Небо: k = 0 — день, k = 1 — вечер (синий час с тёплой полосой у горизонта). Между ними плавный переход.
 // У текстуры есть метод userData.paint(k): перерисовать небо, пока идёт смена дня и вечера.
 const SKY_STOPS = [0, 0.3, 0.44, 0.5, 0.52, 1];
-const SKY_DAY = ['#3f78bf', '#6d9fd3', '#a9c9e5', '#d6e4ef', '#c9c7c0', '#7d7b77'];
+const SKY_DAY = ['#2f66b0', '#5a92d0', '#9cc0e2', '#dfe4e4', '#b9b3a8', '#7d7b77'];
 const SKY_EVE = ['#0b1838', '#1c3566', '#5a5f94', '#f0a47a', '#2a2a30', '#111216'];
 const hexRGB = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 function paintSky(g, k) {
@@ -477,15 +505,44 @@ function paintSky(g, k) {
     const a = hexRGB(SKY_DAY[i]), b = hexRGB(SKY_EVE[i]);
     grd.addColorStop(s, `rgb(${a.map((v, j) => Math.round(v + (b[j] - v) * k)).join(',')})`);
   });
+  const W = 1024;
   g.fillStyle = grd;
-  g.fillRect(0, 0, 16, 512);
+  g.fillRect(0, 0, W, 512);
+  // Солнце и сияние вокруг него (место — SUN в layout.js), днём ещё и лёгкие перистые облака у горизонта
+  const sx = ((Math.atan2(SUN[2], -SUN[0]) / (2 * Math.PI) + 1) % 1) * W, sy = (0.5 - Math.asin(SUN[1] / Math.hypot(...SUN)) / Math.PI) * 512, day = (1 - k) ** 2;
+  if (day > 0.01) for (const [R, a] of [[430, 0.3], [170, 0.34], [46, 0.75], [11, 1]]) for (const dx of [-W, 0, W]) {
+    const q = g.createRadialGradient(sx + dx, sy, 0, sx + dx, sy, R);
+    q.addColorStop(0, `rgba(255,247,232,${a * day})`);
+    q.addColorStop(R < 20 ? 0.7 : 0.35, `rgba(255,244,226,${a * day * (R < 20 ? 0.9 : 0.4)})`);
+    q.addColorStop(1, 'rgba(255,244,226,0)');
+    g.fillStyle = q;
+    g.fillRect(sx + dx - R, sy - R, R * 2, R * 2);
+  }
+  const r = rng(19);
+  g.save();
+  for (let i = 0; i < 60; i++) {
+    const x = r() * W, y = 170 + r() * 92, w = 40 + r() * 150;
+    g.fillStyle = `rgba(${k > 0.5 ? '170,140,160' : '255,255,255'},${(0.012 + r() * 0.03) * (1 - 0.4 * k)})`;
+    const h = 1.5 + r() * 4;
+    for (const dx of [-W, 0, W]) { g.beginPath(); g.ellipse(x + dx, y, w, h, 0, 0, 7); g.fill(); }
+  }
+  g.restore();
 }
 export function skyTexture(k = 0) {
-  const [c, g] = mk(16, 512);
+  const [c, g] = mk(1024, 512);
   paintSky(g, k);
   const tex = toTex(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  // День и вечер рисуем по одному разу, переход — наложение двух готовых картинок
+  const still = [null, null];
+  const sky = (n) => (still[n] ??= (() => { const [q, h] = mk(1024, 512); paintSky(h, n); return q; })());
+  tex.userData.prepare = () => { sky(0); sky(1); };
   tex.userData.paint = (kk) => {
-    paintSky(g, kk);
+    if (tex.userData.k === kk) return;
+    tex.userData.k = kk;
+    g.globalAlpha = 1;
+    g.drawImage(sky(kk < 1 ? 0 : 1), 0, 0);
+    if (kk > 0 && kk < 1) { g.globalAlpha = kk; g.drawImage(sky(1), 0, 0); g.globalAlpha = 1; }
     tex.needsUpdate = true;
   };
   return tex;
@@ -879,7 +936,7 @@ export function paintedMuralTexture(px = 3072) {
 }
 
 // Газон: зелёный шум с короткими травинками. Плитка бесшовная — травинки у края рисуются и с другой стороны.
-export function grassTexture() {
+export function grassTexture({ dry = false } = {}) {
   const S = 512;
   const [c, g] = mk(S, S);
   g.fillStyle = '#4d6a35';
@@ -905,6 +962,15 @@ export function grassTexture() {
       g.lineTo(x + dx + Math.cos(a) * l, y + dy + Math.sin(a) * l);
       g.stroke();
     }
+  }
+  if (dry) { // зимний газон: выгоревшая трава и земля
+    g.globalCompositeOperation = 'color';
+    g.fillStyle = 'rgba(138,124,102,0.94)';
+    g.fillRect(0, 0, S, S);
+    g.globalCompositeOperation = 'soft-light';
+    g.fillStyle = 'rgba(188,178,158,0.5)';
+    g.fillRect(0, 0, S, S);
+    g.globalCompositeOperation = 'source-over';
   }
   return toTex(c, { repeat: true });
 }

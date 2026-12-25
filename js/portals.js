@@ -319,6 +319,7 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, m
     hotspots,
     picks,
     cars,
+    group: (id) => groups[id],
     doors,
     // Показывать только то место, где стоит посетитель. Переулок из зала не виден: он за глухой стеной,
     // а перед фасадом его частей нет. Проёмы зала с улицы видны сквозь витраж.

@@ -2,6 +2,7 @@
 // Отличия от обычной машины (js/models.js): материалы не подменяются, стёкла отражают честно (блик не гаснет вместе с прозрачностью),
 // затенение действует и на прямой свет, отражения берутся из карты окружения высокого разрешения.
 import * as THREE from 'three';
+import { settled } from './primer.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
@@ -403,7 +404,7 @@ export async function captureEnv(renderer, scene, pos, { size = 1024, lamp = 12,
   const street = [], bright = new Map(), bx = new THREE.Box3();
   if (outside && day !== 1) scene.traverseVisible((o) => {
     if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || o.material.isMeshBasicMaterial || !o.material.color || !outside(bx.setFromObject(o))) return;
-    if (!bright.has(o.material)) { const m = o.material.clone(); m.color.multiplyScalar(day); bright.set(o.material, m); }
+    if (!bright.has(o.material)) { const m = o.material.clone(); m.color.multiplyScalar(day); if (Object.hasOwn(o.material, 'onBeforeCompile')) { m.onBeforeCompile = o.material.onBeforeCompile; m.customProgramCacheKey = o.material.customProgramCacheKey; } bright.set(o.material, m); }
     street.push([o, o.material, bright.get(o.material)]);
   });
   cars.forEach((o) => (o.visible = true));
@@ -432,15 +433,33 @@ export async function captureEnv(renderer, scene, pos, { size = 1024, lamp = 12,
     renderer.toneMapping = tm;
     vis.forEach((o) => (o.visible = true));
   };
+  // Для съёмки нужны свои варианты шейдеров. Просим видеодрайвер собрать их заранее, в фоне: иначе первая сторона останавливает кадр на 0,3 с.
+  async function prepare() {
+    const swap = new Map(street.map(([o, , m]) => [o, m])), one = new Map(), jobs = [];
+    const hidden = new Set(cars);
+    (function walk(o) { if (!o.visible || hidden.has(o)) return; if (o.isMesh && o !== floor && !Array.isArray(o.material)) { const m = swap.get(o) || o.material; if (!one.has(m)) one.set(m, o); } o.children.forEach(walk); })(scene);
+    const list = [...one];
+    await step(() => { const target = renderer.getRenderTarget(); renderer.setRenderTarget(rt, 0); jobs.push(renderer.compileAsync(copy, flat)); renderer.setRenderTarget(target); });
+    while (list.length) await step(() => {
+      const tm = renderer.toneMapping, target = renderer.getRenderTarget();
+      renderer.toneMapping = THREE.NoToneMapping;
+      renderer.setRenderTarget(big);
+      for (const [m, o] of list.splice(0, 6)) { const was = o.material, kids = o.children; o.material = m; o.children = []; jobs.push(renderer.compileAsync(o, cam.children[0], scene)); o.material = was; o.children = kids; }
+      renderer.setRenderTarget(target);
+      renderer.toneMapping = tm;
+    });
+    await settled(jobs);
+  }
   const pm = new THREE.PMREMGenerator(renderer);
   let env = null;
   try {
+    await prepare();
     for (const [i, c] of cam.children.entries()) await step(() => side(c, i));
     env = await step(() => pm.fromCubemap(rt.texture));
   } finally {
-    big.dispose(); copy.geometry.dispose(); copy.material.dispose();
-    bright.forEach((m) => m.dispose());
-    pm.dispose();
+    big.dispose(); copy.geometry.dispose();
+    // Не сразу: браузер ещё спрашивает драйвер, собраны ли эти шейдеры, и на удалённый отвечает ошибкой
+    setTimeout(() => { copy.material.dispose(); bright.forEach((m) => m.dispose()); pm.dispose(); }, 3000);
     rt.dispose();
   }
   return env;

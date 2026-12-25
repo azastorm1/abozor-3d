@@ -632,15 +632,34 @@ export const tonePlanes = (spec) => spec.twoTone.map(([y, k]) => new THREE.Plane
 
 // Двухцветная окраска обычной модели: верх и низ — две копии кузова, лишнее срезают плоскости отсечения.
 // Они считаются в мировых координатах, поэтому едут за машиной: подиум крутится, на тест-драйве кузов наклоняется.
-export function setupTwoTone(root) {
-  const { paint, paintLower, paints, lowers, spec } = root.userData;
+// built — детали, которых ещё нет в userData машины (модель готовится): граница нужна им до сборки шейдеров
+export function setupTwoTone(root, built = root.userData) {
+  const { paint, paintLower, paints, lowers } = built, { spec } = root.userData;
   const up = paints || [paint];
   const low = lowers || (paintLower ? [paintLower] : []);
   if (!low.length) return;
-  const planes = tonePlanes(spec), above = planes.map((p) => p.clone()), below = planes.map((p) => p.clone());
-  const follow = () => planes.forEach((p, i) => { above[i].copy(p).applyMatrix4(root.matrixWorld); below[i].copy(above[i]).negate(); });
-  for (const m of up) { m.clippingPlanes = above; m.onBeforeRender = follow; }
-  for (const m of low) { m.clippingPlanes = below; m.clipIntersection = true; m.onBeforeRender = follow; }
+  const planes = tonePlanes(spec), p = new THREE.Plane();
+  // Плоскости в мировых координатах, одни на машину: лёгкая копия и полная модель смотрят на те же
+  const tone = (root.userData.tone ??= { value: planes.map(() => new THREE.Vector4()) });
+  const follow = () => planes.forEach((q, i) => { p.copy(q).applyMatrix4(root.matrixWorld); tone.value[i].set(p.normal.x, p.normal.y, p.normal.z, p.constant); });
+  for (const m of up) toneCut(m, tone, true, follow);
+  for (const m of low) toneCut(m, tone, false, follow);
+}
+
+// Граница — условие в шейдере, а не clippingPlanes: те не попадают в renderer.compileAsync, и шейдер собирался бы посреди кадра (до секунды).
+function toneCut(m, tone, upper, follow) {
+  if (m.userData.toned) return;
+  m.userData.toned = true;
+  const n = tone.value.length, over = Array.from({ length: n }, (_, i) => `dot(vTone, uTone[${i}].xyz) + uTone[${i}].w >= 0.0`).join(' && ');
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uTone = tone;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vTone;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvTone = (modelMatrix * vec4(position, 1.0)).xyz;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vTone;\nuniform vec4 uTone[${n}];`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\nif (${upper ? '!' : ''}(${over})) discard;`);
+  };
+  m.customProgramCacheKey = () => `tone-${upper}-${n}`;
+  m.onBeforeRender = follow;
+  m.needsUpdate = true;
 }
 
 // Мягкая тень-пятно под машиной (для GLB-моделей).

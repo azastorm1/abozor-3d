@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as T from './textures.js';
-import { ALLEY, HALL, ROAD, YARD } from './layout.js';
+import { ALLEY, EDGE, HALL, ROAD, SUN, YARD } from './layout.js';
+import { bareTreeGeo, thujaGeo } from './city.js';
 
 const X0 = -140, X1 = 170; // докуда тянется улица (ходить можно меньше, см. WALK)
 const std = (color, roughness = 0.9, metalness = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
@@ -24,7 +25,7 @@ export const boxGeo = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).trans
 export function crownGeo(cards, seed) {
   let s = seed;
   const r = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
-  const sun = new THREE.Vector3(-30, 40, 45).normalize(), n = new THREE.Vector3(), c = new THREE.Color();
+  const sun = new THREE.Vector3(...SUN).normalize(), n = new THREE.Vector3(), c = new THREE.Color();
   const q = new THREE.Quaternion(), e = new THREE.Euler(), m = new THREE.Matrix4(), size = new THREE.Vector3(), at = new THREE.Vector3();
   const parts = [];
   for (let i = 0; i < cards; i++) {
@@ -96,7 +97,7 @@ export function buildOutdoor({ group, colliders, mobile, band, paving, lampHead,
 
   // ---------- Бордюры ----------
   const kerbs = [boxGeo(X1 - X0, 0.18, 0.3, (X0 + X1) / 2, 0.03, ROAD.z1)];
-  for (const [a, b] of [[X0, out[0]], [out[1], drive[0]], [drive[1], X1]]) kerbs.push(boxGeo(b - a, 0.15, 0.3, (a + b) / 2, 0.07, ROAD.parking));
+  for (const [a, b] of [[X0, out[0]], [out[1], HALL.minX - 0.4], [ALLEY.x1, X1]]) kerbs.push(boxGeo(b - a, 0.15, 0.3, (a + b) / 2, 0.07, ROAD.parking));
   for (const [a, b] of verge) {
     for (const z of [v0, v1]) kerbs.push(boxGeo(b - a, 0.18, 0.16, (a + b) / 2, 0.05, z));
     for (const x of [a, b]) kerbs.push(boxGeo(0.16, 0.18, v1 - v0 + 0.16, x, 0.05, (v0 + v1) / 2));
@@ -104,7 +105,7 @@ export function buildOutdoor({ group, colliders, mobile, band, paving, lampHead,
   add(kerbs, band);
 
   // ---------- Трава и дальний тротуар ----------
-  const grass = std(0xffffff, 1, 0, { map: T.grassTexture() });
+  const grass = std(0xffffff, 1, 0, { map: T.grassTexture({ dry: true }) });
   add([
     ...verge.map(([a, b]) => groundGeo(a, v0, b, v1, 0.1, 4)),
     groundGeo(X0, ROAD.farWalk, X1, 68, 0.0, 4),
@@ -114,7 +115,7 @@ export function buildOutdoor({ group, colliders, mobile, band, paving, lampHead,
   add([groundGeo(X0, ROAD.z1, X1, ROAD.farWalk, 0.06, 3.5)], paving);
 
   // ---------- Разметка: полосы, двойная сплошная, «зебра» напротив входа ----------
-  const paint = new THREE.MeshBasicMaterial({ color: 0xd9d9d6 });
+  const paint = std(0xd2d0ca, 0.8);
   const marks = [];
   const cross = 2.4; // половина ширины перехода
   for (const z of [mid - 3.5, mid + 3.5]) for (let x = X0; x < X1; x += 7.5) if (Math.abs(x + 1.5) > cross + 3) marks.push(groundGeo(x, z - 0.07, x + 3, z + 0.07, -0.02));
@@ -155,28 +156,40 @@ export function buildOutdoor({ group, colliders, mobile, band, paving, lampHead,
   add(poles, dark);
   add(heads, lampHead);
 
-  // ---------- Деревья: газон у дороги и дальняя сторона ----------
-  const spots = [];
-  for (let x = -66; x < 122; x += 8.6) if (verge.some(([a, b]) => x > a + 1.5 && x < b - 1.5)) spots.push([x, (v0 + v1) / 2]);
+  // ---------- Деревья: зимние, без листьев; у стоянки — туи конусом ----------
+  const spots = [], cones = [];
+  for (let x = -66; x < 122; x += 8.6) if (verge.some(([a, b]) => x > a + 1.5 && x < b - 1.5)) (x > -34 && x < 40 ? cones : spots).push([x, (v0 + v1) / 2]);
+  for (let x = -29; x < 40; x += 8.6) if (verge.some(([a, b]) => x > a + 1 && x < b - 1)) cones.push([x + 0.6, (v0 + v1) / 2 + 0.05]);
   for (let x = -70; x < 126; x += 10.4) spots.push([x, ROAD.farWalk + 1.6]);
-  const crown = new THREE.InstancedMesh(crownGeo(mobile ? 64 : 120, 7), new THREE.MeshBasicMaterial({ map: T.foliageTexture(), alphaTest: 0.42, side: THREE.DoubleSide, vertexColors: true, color: 0xc4c8b0 }), spots.length);
-  const trunkGeo = mergeGeometries([
-    new THREE.CylinderGeometry(0.09, 0.15, 3.4, 8).translate(0, 1.7, 0),
-    new THREE.CylinderGeometry(0.035, 0.07, 1.7, 6).rotateZ(0.6).translate(-0.45, 3.7, 0.1),
-    new THREE.CylinderGeometry(0.035, 0.07, 1.6, 6).rotateX(0.65).translate(0.1, 3.7, 0.45),
-  ]);
-  const bark = std(0x5a4a3c, 0.95);
-  const trunks = new THREE.InstancedMesh(trunkGeo, bark, spots.length);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tone = new THREE.Color();
-  spots.forEach(([x, z], i) => {
-    const h = Math.abs(Math.sin(i * 12.9898 + 4.1) * 43758.5453) % 1, k = 0.88 + h * 0.3;
-    m.compose(new THREE.Vector3(x, 0.05, z), q.setFromAxisAngle(up, h * 6.28), new THREE.Vector3(k, k * (0.96 + h * 0.12), k));
-    crown.setMatrixAt(i, m);
-    trunks.setMatrixAt(i, m);
-    crown.setColorAt(i, tone.setRGB(0.92 + h * 0.16, 0.95 + ((h * 7) % 1) * 0.1, 0.9));
-    if (x > -114 && x < 84) post(x, z, 0.2, 5);
+  const wood = std(0x6a5a4c, 0.95), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tone = new THREE.Color();
+  const hash = (i) => Math.abs(Math.sin(i * 12.9898 + 4.1) * 43758.5453) % 1;
+  for (const kind of [0, 1, 2]) {
+    const list = spots.filter((_, i) => i % 3 === kind), trees = new THREE.InstancedMesh(bareTreeGeo([11, 29, 47][kind], mobile ? 5 : 6), wood, list.length);
+    list.forEach(([x, z], i) => {
+      const h = hash(i * 3 + kind), k = 0.85 + h * 0.4;
+      trees.setMatrixAt(i, m.compose(new THREE.Vector3(x, 0.05, z), q.setFromAxisAngle(up, h * 6.28), new THREE.Vector3(k, k * (0.95 + h * 0.12), k)));
+      post(x, z, 0.2, 5);
+    });
+    group.add(trees);
+  }
+  const sun = new THREE.Vector3(...SUN).normalize();
+  const thuja = new THREE.InstancedMesh(thujaGeo(mobile ? 130 : 260, 7, sun), new THREE.MeshBasicMaterial({ map: T.foliageTexture(), alphaTest: 0.42, side: THREE.DoubleSide, vertexColors: true, color: 0x8d8066 }), cones.length);
+  cones.forEach(([x, z], i) => {
+    const h = hash(i + 50), k = 0.85 + h * 0.3;
+    thuja.setMatrixAt(i, m.compose(new THREE.Vector3(x, 0.08, z), q.identity(), new THREE.Vector3(k, k, k)));
+    post(x, z, 0.4, 1.9);
   });
-  group.add(crown, trunks);
+  group.add(thuja);
+
+  // ---------- Край мира: бетонные блоки в бело-красную полосу ----------
+  {
+    const shape = new THREE.Shape([[-0.3, 0], [0.3, 0], [0.27, 0.22], [0.11, 0.42], [0.09, 0.95], [-0.09, 0.95], [-0.11, 0.42], [-0.27, 0.22]].map(([a, b]) => new THREE.Vector2(a, b)));
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: 1.94, bevelEnabled: false }).translate(0, 0, -0.97).rotateY(Math.PI / 2);
+    const list = EDGE.flatMap(([xa, za, xb, zb]) => { const l = Math.hypot(xb - xa, zb - za), n = Math.round(l / 2); return Array.from({ length: n }, (_, i) => [xa + ((xb - xa) * (i + 0.5)) / n, za + ((zb - za) * (i + 0.5)) / n, Math.atan2(za - zb, xb - xa)]); });
+    const blocks = new THREE.InstancedMesh(geo, std(0xffffff, 0.85), list.length), o = new THREE.Object3D();
+    list.forEach(([x, z, turn], i) => { o.position.set(x, 0, z); o.rotation.y = turn; o.updateMatrix(); blocks.setMatrixAt(i, o.matrix); blocks.setColorAt(i, tone.setHex(i % 2 ? 0xb0322c : 0xc9c6bd)); });
+    group.add(blocks);
+  }
 
   // ---------- Указатель у въезда в переулок ----------
   const px = ALLEY.gapX + 1.1, pz = 1.5;
@@ -188,15 +201,17 @@ export function buildOutdoor({ group, colliders, mobile, band, paving, lampHead,
     group.add(face);
   }
   colliders.push({ type: 'box', x: px, z: pz, hx: 0.25, hz: 0.88, rot: 0, h: 3.8 });
+  colliders.push({ type: 'box', x: 26, z: ROAD.farWalk - 0.2, hx: 5.1, hz: 0.35, rot: 0, h: 2.9 }); // остановка: скамья и стекло (js/city.js)
+  colliders.push({ type: 'box', x: -110.2, z: -55.2, hx: 1.25, hz: 1.35, rot: 0, h: 2.9 }); // будка за домом (js/yard.js)
 
-  const crownDay = crown.material.color.clone(), barkDay = bark.color.clone();
+  const thujaDay = thuja.material.color.clone(), woodDay = wood.color.clone();
   return {
     drive,
     glows, // показывать только вечером
     setTime(tint, k) {
       grass.color.copy(tint);
-      crown.material.color.copy(crownDay).multiply(tint);
-      bark.color.copy(barkDay).multiply(tint);
+      thuja.material.color.copy(thujaDay).multiply(tint);
+      wood.color.copy(woodDay).multiply(tint);
       paint.color.setHex(0xd9d9d6).lerp(tone.setHex(0x6d7382), k);
     },
   };

@@ -21,38 +21,19 @@ export function fit4k(renderer) {
   return !/radeon(\(tm\))?( vega \d+| \d{3}m)? graphics/i.test(name);
 }
 
-// o — из main.js: { renderer, scene, camera, hall, reflection, dayNight, carObjs, teaser, governor, changed() }
-export function createHall4k({ renderer, scene, camera, hall, reflection, dayNight, carObjs, teaser, governor, changed }) {
-  const PRIME = 1; // слой, в котором новая машина рисуется первый раз (см. prime)
+// o — из main.js: { renderer, scene, camera, hall, reflection, primer, lod, dayNight, carObjs, teaser, governor, changed() }
+export function createHall4k({ weather, renderer, scene, camera, hall, reflection, primer, lod, dayNight, carObjs, teaser, governor, changed }) {
   let list = null, off = false;
   let job = null; // что грузится: { i, ctl, progress }
-  let cur = null; // что показано: { i, o, car, normal, level }
+  let cur = null; // что показано: { i, o, car, level }
   let env = null, envNight = false; // отражения пустого зала — общие для всех машин
   let dip = 1;
   const failed = new Set();
-  const steps = []; // работа по кускам, перед отрисовкой кадра: { list, ok, no }; за кадр — сколько успеем за BUDGET мс, но не больше четырёх
-  const BUDGET = 5;
-  const primeCam = new THREE.PerspectiveCamera();
-  primeCam.layers.set(PRIME);
+  const { step, compile, prime } = primer;
 
   load4kIndex().then((x) => { list = x; changed(); });
 
   const entryOf = (i) => (off || !list || !carObjs[i] ? null : list[carObjs[i].model || carObjs[i].spec.id]) || null;
-  // fn — одна функция или список; обещание выполнится с результатом последней
-  const step = (fn) => new Promise((ok, no) => steps.push({ list: [fn].flat(), ok, no }));
-  function work() {
-    const t = performance.now();
-    for (let n = 0; steps.length && n < 4 && performance.now() - t < BUDGET; n++) {
-      const s = steps[0];
-      try {
-        const r = s.list.shift()?.();
-        if (s.list.length) continue;
-        s.ok(r);
-      } catch (e) { s.no(e); }
-      steps.shift();
-    }
-  }
-
   // Отражения: снимок зала без машин с места STAGE. День и вечер снимаются отдельно, хранится нужный сейчас.
   // Съёмка идёт по кускам, по одному за кадр; если за это время сменилось время суток, снимаем заново.
   let shooting = null;
@@ -69,7 +50,7 @@ export function createHall4k({ renderer, scene, camera, hall, reflection, dayNig
         step: (fn) => step(() => dayNight.peek(night, () => {
           const every = reflection.every;
           reflection.every = 1; // иначе часть сторон снимка возьмёт старое отражение пола
-          try { return fn(); } finally { reflection.every = every; }
+          try { return weather.still(night, fn); } finally { reflection.every = every; }
         })),
       });
       if (off) return fresh.dispose();
@@ -79,53 +60,6 @@ export function createHall4k({ renderer, scene, camera, hall, reflection, dayNig
       if (cur) setEnv4k(cur.car, env.texture, 1.1 * dip);
       old?.dispose();
       if (night === dayNight.shown) return;
-    }
-  }
-
-  // Шейдеры: по одному материалу за кадр, потом ждём, пока видеодрайвер их соберёт
-  async function compile(car, signal) {
-    const one = new Map();
-    car.group.traverse((o) => { if (o.isMesh && !one.has(o.material)) one.set(o.material, o); });
-    const seen = new Set(), jobs = [];
-    for (const [m, o] of one) {
-      const key = [m.type, m.customProgramCacheKey(), m.side, m.transparent, ...['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap'].map((k) => m[k]?.channel ?? '-'), m.clearcoat > 0, m.sheen > 0, m.iridescence > 0, m.anisotropy > 0].join();
-      const heavy = !seen.has(key); // такой же материал уже собран — дёшево, ждать следующего кадра незачем
-      seen.add(key);
-      const run = () => { signal.throwIfAborted(); jobs.push(renderer.compileAsync(o, camera, scene)); };
-      if (heavy) await step(run); else run();
-    }
-    await Promise.all(jobs);
-  }
-
-  // Первый показ новой геометрии и шейдеров видеокарта готовит долго. Делаем это заранее и по частям: рисуем куски машины
-  // в угол холста 2×2 пикселя перед обычным кадром — он всё закрашивает, посетитель этого не видит.
-  async function prime(car, signal) {
-    scene.traverse((o) => o.isLight && o.layers.enable(PRIME));
-    const meshes = [];
-    car.group.traverse((o) => o.isMesh && meshes.push(o));
-    meshes.forEach((o) => { o.layers.set(PRIME + 1); o.userData.cull = o.frustumCulled; o.frustumCulled = false; });
-    car.group.position.y = -50; // пока не готова — под полом
-    car.group.updateMatrixWorld(true);
-    scene.add(car.group);
-    try {
-      while (meshes.length) {
-        await step(() => {
-          signal.throwIfAborted();
-          const part = [];
-          for (let n = 0; meshes.length && n < 60000;) { const o = meshes.pop(); part.push(o); n += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3; }
-          part.forEach((o) => o.layers.set(PRIME));
-          renderer.setScissorTest(true);
-          renderer.setScissor(0, 0, 2, 2);
-          renderer.render(scene, primeCam);
-          renderer.setScissorTest(false);
-          part.forEach((o) => { o.layers.set(0); o.visible = true; o.frustumCulled = o.userData.cull; });
-          part.forEach((o) => (o.visible = false));
-        });
-      }
-      car.group.traverse((o) => (o.visible = true));
-    } finally {
-      car.group.removeFromParent();
-      car.group.position.y = 0;
     }
   }
 
@@ -144,8 +78,8 @@ export function createHall4k({ renderer, scene, camera, hall, reflection, dayNig
         L: o.spec.L, tone: o.spec.twoTone && tonePlanes(o.spec), envMap: env.texture, renderer, color: o.spec.colors[o.colorIndex], signal: ctl.signal, step,
         onProgress: (k) => { my.progress = k; if (job === my) changed(); },
       });
-      await compile(car, ctl.signal);
-      await prime(car, ctl.signal);
+      await compile(car.group, ctl.signal);
+      await prime(car.group, ctl.signal);
       await shoot(); // пока грузилось, мог наступить вечер
       await step(() => { ctl.signal.throwIfAborted(); show(i, o, car); });
     } catch (e) {
@@ -159,22 +93,19 @@ export function createHall4k({ renderer, scene, camera, hall, reflection, dayNig
   }
 
   function show(i, o, car) {
-    const normal = o.root.userData.normal;
     setPaint4k(car, o.spec.colors[o.colorIndex]); // цвет могли сменить, пока машина грузилась
     setEnv4k(car, env.texture, 1.1 * dip);
     if (car.ground) car.ground.position.y = hall.groundY(o.root.position.x, o.root.position.z) + 0.008;
     car.group.updateMatrixWorld(true);
     car.group.traverse((n) => (n.matrixAutoUpdate = false));
     o.root.add(car.group);
-    normal.visible = false;
-    reflection.stand(car.group, normal);
-    cur = { i, o, car, normal, level: governor.level };
+    o.root.userData.hi = car.group; // обычную и лёгкую прячет js/lod.js
+    cur = { i, o, car, level: governor.level };
   }
 
   function drop() {
     if (!cur) return;
-    cur.normal.visible = true;
-    reflection.stand();
+    cur.o.root.userData.hi = null;
     disposeCar4k(cur.car);
     cur = null;
   }
@@ -198,7 +129,6 @@ export function createHall4k({ renderer, scene, camera, hall, reflection, dayNig
     get off() { return off; },
     // Каждый кадр. want — чья карточка открыта (−1 — ничего нового не нужно, показанная машина остаётся).
     update(want) {
-      work();
       cur?.car.setDoors?.(cur.o.root.motion?.angle ?? 0); // двери — вместе с обычной моделью, спрятанной под этой
       if (off || !list) return;
       const k = scene.environmentIntensity; // во время перехода день/вечер отражения на секунду тускнеют у всех одинаково
@@ -220,7 +150,7 @@ export function createHall4k({ renderer, scene, camera, hall, reflection, dayNig
       g.updateMatrix();
     },
     // Вплотную в полу отражается сама машина «4K», а в зале — обычная вместо неё (быстрее)
-    mirror(own) { if (cur) own ? reflection.stand() : reflection.stand(cur.car.group, cur.normal); },
+    mirror(own) { lod.own(own && cur ? cur.o.root : null); },
     cancel() { if (!job) return; job.ctl.abort(); job = null; governor.hold = false; changed(); },
     drop() { drop(); changed(); },
     disable() { off = true; job?.ctl.abort(); job = null; governor.hold = false; drop(); disposeShared4k(); env?.dispose(); env = null; changed(); },

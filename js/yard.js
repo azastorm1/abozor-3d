@@ -6,6 +6,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as T from './textures.js';
 import { ALLEY, BUMPS, DOORS, HALL, ROAD, STONE, STONES, TOYOTA, YARD } from './layout.js';
+import { groundMaterial } from './ground.js';
+import { asphaltMarks } from './facade.js';
 import { boxGeo, crownGeo, groundGeo } from './outdoor.js';
 
 const RED = 0xc8102e;
@@ -25,32 +27,6 @@ function canvas(w, h, draw, repeat = false) {
 }
 
 // ---------- Картинки ----------
-// Старый асфальт: выцветший, с заплатами, следами шин и трещинами. Плитка 10 × 10 м.
-const wornTexture = () => canvas(1024, 1024, (g, w, h) => {
-  const r = rng(11);
-  g.fillStyle = '#8f8a81';
-  g.fillRect(0, 0, w, h);
-  const wrap = (x, y, R, f) => { for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) if (x + ox > -R && x + ox < w + R && y + oy > -R && y + oy < h + R) f(x + ox, y + oy); };
-  for (let i = 0; i < 90; i++) {
-    const R = 50 + r() * 190, a = 0.05 + r() * 0.08, dark = r() > 0.45;
-    wrap(r() * w, r() * h, R, (x, y) => { const q = g.createRadialGradient(x, y, 0, x, y, R); q.addColorStop(0, dark ? `rgba(52,48,44,${a})` : `rgba(158,152,142,${a})`); q.addColorStop(1, 'rgba(90,86,80,0)'); g.fillStyle = q; g.fillRect(x - R, y - R, R * 2, R * 2); });
-  }
-  for (let i = 0; i < 9; i++) { // заплаты
-    const x = 110 + r() * 640, y = 110 + r() * 640, a = 70 + r() * 120, b = 60 + r() * 150;
-    g.fillStyle = r() > 0.5 ? 'rgba(74,70,66,0.2)' : 'rgba(176,170,158,0.18)';
-    g.filter = 'blur(2px)';
-    g.beginPath(); // край рваный: заплата не по линейке
-    for (let k = 0; k < 40; k++) { const t = k / 10, e = t % 1, [u, v] = t < 1 ? [e, 0] : t < 2 ? [1, e] : t < 3 ? [1 - e, 1] : [0, 1 - e]; g.lineTo(x + u * a + (r() - 0.5) * 11, y + v * b + (r() - 0.5) * 11); }
-    g.fill();
-    g.filter = 'none';
-  }
-  for (let i = 0; i < 16; i++) wrap(r() * w, r() * h, 60, (x, y) => { g.fillStyle = 'rgba(40,37,34,0.3)'; g.beginPath(); g.ellipse(x, y, 8 + r() * 26, 6 + r() * 14, r() * 3, 0, 7); g.fill(); });
-  g.lineWidth = 1.6;
-  for (let i = 0; i < 12; i++) { let x = r() * w, y = r() * h; g.strokeStyle = 'rgba(38,35,32,0.5)'; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 22; k++) { x += (r() - 0.5) * 34; y += 7 + r() * 14; g.lineTo(x, y); } g.stroke(); }
-  const d = g.getImageData(0, 0, w, h);
-  for (let i = 0; i < d.data.length; i += 4) { const n = (r() - 0.5) * 34 + (r() > 0.985 ? 30 : 0); d.data[i] += n; d.data[i + 1] += n; d.data[i + 2] += n; }
-  g.putImageData(d, 0, 0);
-}, true);
 // Пятно с рваным краем: лужи и мокрый асфальт. В альфе — форма.
 const blotTexture = (seed) => canvas(512, 256, (g, w, h) => {
   const r = rng(seed);
@@ -168,14 +144,14 @@ export function buildYard({ group, car, box, plane, solid, textSign, buildCar, s
   };
 
   // ---------- Земля ----------
-  const worn = dim(std(0xffffff, 0.93, 0, { map: wornTexture() }), 0.56, 0.52, 0.5);
+  const worn = dim(groundMaterial('asphalt', { roughness: 0.92, bump: 1, far: 0.17, mix: 0.7, color: 0xf6eee2 }), 0.56, 0.52, 0.5);
   const kerbX = x0 + 1.7;
   add([
-    groundGeo(kerbX, zb - 0.5, gx, 0.1, 0, 10),
-    groundGeo(gx, zb - 0.5, P.x1 + 0.4, TOYOTA.service[0], 0, 10),
-    groundGeo(L.x0, zb - 0.5, kerbX, L.z1 + 0.4, 0, 10),
-    groundGeo(YARD.link.x0 - 6, zb - 6, L.x0, 0.1, 0, 10),
-    groundGeo(G.x0 - 2, L.z1 + 0.4, kerbX, -28.4, -0.004, 10),
+    groundGeo(kerbX, zb - 0.5, gx, 0.1, 0, 4),
+    groundGeo(gx, zb - 0.5, P.x1 + 0.4, TOYOTA.service[0], 0, 4),
+    groundGeo(L.x0, zb - 0.5, kerbX, L.z1 + 0.4, 0, 4),
+    groundGeo(YARD.link.x0 - 6, zb - 6, L.x0, 0.1, 0, 4),
+    groundGeo(G.x0 - 2, L.z1 + 0.4, kerbX, -28.4, -0.004, 4),
   ], worn);
   const dirt = dim(std(0x837a6b, 1), 0.3);
   add([groundGeo(YARD.link.x1, L.z1 + 0.4, G.x0 - 2, -28.4, -0.012, 6), groundGeo(-180, -170, 190, zb - 0.5, -0.02, 6), groundGeo(-180, -60, YARD.link.x0 - 6, -0.4, -0.02, 6), groundGeo(P.x1 + 0.4, -60, 190, -30, -0.02, 6)], dirt);
@@ -194,10 +170,13 @@ export function buildYard({ group, car, box, plane, solid, textSign, buildCar, s
   const arrow = new THREE.ShapeGeometry(new THREE.Shape([[-3.2, -0.1], [1.2, -0.14], [1.2, -0.42], [3.2, 0], [1.2, 0.42], [1.2, 0.14], [-3.2, 0.1]].map(([a, b]) => new THREE.Vector2(a, b)))).rotateX(-Math.PI / 2);
   add([24, -10, -27, -47, -87.6].map((x) => arrow.clone().translate(x, 0.009, -54.3)), dim(std(0xcfae55, 0.9, 0, { transparent: true, opacity: 0.6, depthWrite: false }), 0.6)); // стёртые
 
+  asphaltMarks({ group: near, seed: 9, y: 0.01, spots: Array.from({ length: 34 }, (_, i) => [x0 + 2.6 + ((i * 3.7) % 6.8), 0.5 - i * 1.6]) });
+  asphaltMarks({ group: lane, seed: 12, y: 0.01, spots: Array.from({ length: 50 }, (_, i) => [38 - i * 2.7, -56 + ((i * 1.9) % 4.4)]) });
   // лужи и мокрые пятна
   const blots = [blotTexture(3), blotTexture(8), blotTexture(21)];
-  const wet = blots.map((map) => dim(std(0x24221f, 0.35, 0, { map, transparent: true, opacity: 0.5, depthWrite: false, envMap: skyEnv, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 0.5));
+  const wet = blots.map((map) => dim(std(0x24221f, 0.35, 0, { map, transparent: true, opacity: 0.2, depthWrite: false, envMap: skyEnv, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 0.5));
   const water = blots.map((map) => std(0x4a5058, 0.04, 0.85, { map, transparent: true, opacity: 0.8, depthWrite: false, envMap: skyEnv, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  evening.push((k) => { for (const m of water) m.opacity = 0.45 + 0.35 * k; for (const m of wet) { m.opacity = 0.2 + 0.4 * k; m.roughness = 0.8 - 0.5 * k; m.envMapIntensity = 0.25 + 0.75 * k; } }); // днём — тёмные сырые пятна, вечером мокрый блеск
   const spot = (mat, w, h, x, z, turn, parent) => { const o = plane(w, h, mat, x, 0.012, z, parent, -Math.PI / 2); o.rotation.z = turn; };
   for (const [i, w, h, x, z, a] of [[0, 9, 3.2, 43.4, -23, 1.5], [1, 11, 2.6, 46, -34, 1.62], [2, 7, 3.4, 47.6, -19, 1.3], [0, 6, 3, 47.5, -46, 0.4], [1, 8, 2.4, 44, -9, 1.55]]) spot(wet[i], w, h, x, z, a, near);
   for (const [i, w, h, x, z, a] of [[1, 5.4, 2.1, 46.8, -15, 1.4], [2, 3.4, 1.5, 47.7, -9.4, 1.2], [0, 2.6, 1.1, 45.2, -20.6, 0.5], [2, 3.2, 1.2, 46.5, -52.5, 0.1]]) spot(water[i], w, h, x, z, a, near);
@@ -514,7 +493,7 @@ export function buildYard({ group, car, box, plane, solid, textSign, buildCar, s
   // Башенные краны над стройками: в видео они видны и за баннером, и через дорогу
   {
     const parts = [], lamps = [];
-    for (const [x, z, h, turn] of [[62, -128, 34, 0.5], [44, 108, 40, 2.5]]) {
+    for (const [x, z, h, turn] of [[62, -128, 34, 0.5]]) {
       const put = (g) => parts.push(g.rotateY(turn).translate(x, 0, z));
       for (const [a, b] of [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]]) put(boxGeo(0.2, h, 0.2, a, h / 2, b));
       for (let y = 1; y < h; y += 2.4) { put(new THREE.BoxGeometry(0.12, 2.6, 0.12).rotateZ(0.6).translate(0, y, 0.8)); put(new THREE.BoxGeometry(0.12, 2.6, 0.12).rotateX(0.6).translate(0.8, y, 0)); }

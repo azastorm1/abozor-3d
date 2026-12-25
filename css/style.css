@@ -310,6 +310,9 @@ body.touring.inside .card { bottom: max(66px, env(safe-area-inset-bottom)); }
 .drive-car { font-size: 15px; font-weight: 700; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .drive-buttons { display: flex; gap: 8px; }
 .drive-buttons .wordy svg { display: none; }
+.drive-buttons .strobe[aria-pressed="true"] { background: #1d49e8; border-color: #4f7bff; color: #fff; box-shadow: 0 0 18px rgba(40, 90, 255, 0.7); }
+body.driving canvas { cursor: grab; touch-action: none; }
+body.driving canvas:active { cursor: grabbing; }
 .drive-buttons .muted .i-on, .drive-buttons [data-drive="sound"]:not(.muted) .i-off { display: none; }
 .drive-side { position: absolute; left: max(14px, env(safe-area-inset-left)); top: calc(max(14px, env(safe-area-inset-top)) + 50px); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .drive-map { width: 172px; height: 124px; padding: 6px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
@@ -336,6 +339,15 @@ body.touring.inside .card { bottom: max(66px, env(safe-area-inset-bottom)); }
 .pad.on { background: rgba(255, 255, 255, 0.85); color: #111; }
 .pad.gas.on { background: var(--red); color: #fff; }
 body.touch .drive-pads { display: flex; }
+@media (max-width: 350px) { .drive-ui .drive-buttons { gap: 3px; } .drive-ui .drive-top { gap: 5px; } .drive-ui .drive-buttons .pill.icon, .drive-ui .drive-buttons .pill.wordy { width: 30px; } }
+@media (max-width: 420px) { .drive-top [data-drive="exit"] span { display: none; } .drive-top [data-drive="exit"] { padding: 0 13px; } }
+/* ---------- Погода ---------- */
+.weather-menu { position: fixed; z-index: 30; display: grid; gap: 2px; padding: 6px; border-radius: 16px; background: rgba(20, 21, 24, 0.94); border: 1px solid var(--line); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); }
+.weather-menu[hidden] { display: none; }
+.weather-menu button { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 16px 0 10px; border: 0; border-radius: 11px; background: none; color: inherit; font: inherit; font-size: 13.5px; font-weight: 600; text-align: left; white-space: nowrap; }
+.weather-menu button:hover { background: rgba(255, 255, 255, 0.09); }
+.weather-menu button[aria-checked="true"] { background: #fff; color: #111; }
+.weather-menu svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* ---------- Машина вплотную (4K) ---------- */
 .look-ui { position: fixed; inset: 0; z-index: 17; pointer-events: none; user-select: none; -webkit-user-select: none; }
 .look-ui[hidden] { display: none; }
