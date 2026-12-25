@@ -114,13 +114,17 @@ export const CARS = [
         vc_bcbcbc: { color: '#dadcdf', metalness: 1, roughness: 0.14 },
         vc_808080: { color: '#c3c6ca', metalness: 1, roughness: 0.2 },
         vc_000000: { color: '#060607', metalness: 0.3, roughness: 0.2 },
+        vc_880015: { color: '#a0060f', metalness: 0, roughness: 0.16, emissive: '#2c0003' }, // фонари: в файле модели этот красный — малиновый
       },
     },
     id: 'maybach', brand: 'Mercedes-Maybach', model: 'S 680', type: 'sedan', style: 'maybach',
     L: 5.47, W: 1.92, H: 1.51, engine: '6.0 V12 biturbo', power: 612, seats: 4, body: SEDAN,
     // Звук двигателя: fam — семейство записи (v8c, r4, vtwin, s63, v12, i6), rate — высота тона, gain — громкость, lp — срез верха, Гц
     sound: { fam: 'v12', rate: 0.85, gain: 0.75, lp: 3500 },
-    pos: [-8.3, -21.2], heading: 0, podium: true, twoTone: 0.6,
+    pos: [-8.3, -21.2], heading: 0, podium: true,
+    // Граница двухцветной окраски идёт по изгибу плеча: от фар по дверям и выше — к накладке над задними фонарями.
+    // Каждая линия — [высота у середины машины, прибавка на метр к носу]; верхний цвет — там, где выше обеих.
+    twoTone: [[0.885, -0.012], [0.815, -0.061]],
     shape: { fo: 1.0, ro: 1.15, cowl: 1.85, aTop: 2.62, cTop: 1.55, cabRear: 0.95, hoodY: 0.84, noseY: 0.6 },
     colors: [
       C('#0b0b0d', 'Qora obsidian', 'Чёрный обсидиан'),
@@ -180,7 +184,7 @@ const DC = [
   C('#2c2e31', 'Matoviy grafit', 'Матовый графит', { matte: true }),
 ];
 const DC_CLASSIC = [
-  C('#1f3a2e', 'Yashil', 'Зелёный'),
+  C('#17483d', 'Yashil', 'Зелёный'),
   C('#ecebe7', 'Oq', 'Белый'),
   C('#b85a1c', 'Apelsin rang', 'Оранжевый'),
   C('#27406b', 'Koʻk', 'Синий'),
@@ -246,7 +250,7 @@ export const DECOR = [
   { model: 'e9', pos: [-21.49, -18.29], heading: -0.18, color: 0 },
   { model: 'mgls', pos: [-21.38, -12.16], heading: -0.09, color: 0 },
   { model: 'g63', pos: [-13.79, -23.32], heading: 0.23, color: 0 }, // второй G-класс на красной дорожке
-  { model: 'maybach', pos: [-8.96, -15.51], heading: -1.45, color: 2, twoTone: true }, // бордово-чёрный Maybach у края дорожки
+  { model: 'maybach', pos: [-8.96, -15.51], heading: -1.45, color: 0, twoTone: true }, // чёрный Maybach у края дорожки
   // западные окна
   { model: 'gle', pos: [-14.83, -5.54], heading: -3.31, color: 0 },
   { model: 'x5', pos: [-8.52, -5.57], heading: -3.28, color: 1 },

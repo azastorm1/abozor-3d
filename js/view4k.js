@@ -5,7 +5,7 @@ import { BASES } from './data.js';
 import { buildInteriorEnv, buildSkyEnv, buildShowroom } from './showroom.js';
 import { createReflectionTwins } from './reflect.js';
 import { loadManifest, loadGLB, buildModelCar } from './models.js';
-import { setCarColor, setupTwoTone } from './cars.js';
+import { setCarColor, setupTwoTone, tonePlanes } from './cars.js';
 import { load4kIndex, loadCar4k, setPaint4k, captureEnv } from './car4k.js';
 import { STAGE } from './hall4k.js';
 import { createLook, VIEWS } from './look.js';
@@ -66,10 +66,10 @@ async function loadOld() {
   const b = buildModelCar(await loadGLB(`models/${id}.glb`), { ...spec, colors: [spec.colors[colorIndex]] }, {});
   const r = new THREE.Group();
   Object.assign(r.userData, { spec, paints: b.paints, lowers: b.lowers, paint: b.paints[0] });
-  if (spec.twoTone) setupTwoTone(r, 0);
-  cars.old = { group: b.group, root: r };
-  b.group.visible = false;
-  root.add(b.group);
+  if (spec.twoTone) setupTwoTone(r);
+  cars.old = { group: r, root: r };
+  r.visible = false;
+  root.add(r.add(b.group));
 }
 
 async function init() {
@@ -90,7 +90,7 @@ async function init() {
   hall.update(0, 0, camera.position);
   scene.updateMatrixWorld(true);
   hiEnv = await captureEnv(renderer, scene, new THREE.Vector3(STAGE.x, 1.15, STAGE.z), { size: mobile ? 512 : 1024, outside: (b) => b.min.z > -0.6 && b.max.y > -0.5, floor: hall.floor });
-  cars.new = await loadCar4k(entry, { L: spec.L, envMap: hiEnv.texture, renderer, color: spec.colors[colorIndex], onProgress: (k) => ($('#load').textContent = `Загрузка… ${Math.round(k * 100)}%`) });
+  cars.new = await loadCar4k(entry, { L: spec.L, tone: spec.twoTone && tonePlanes(spec), envMap: hiEnv.texture, renderer, color: spec.colors[colorIndex], onProgress: (k) => ($('#load').textContent = `Загрузка… ${Math.round(k * 100)}%`) });
   root.add(cars.new.group);
   await loadOld();
   const views = entry.views || VIEWS;

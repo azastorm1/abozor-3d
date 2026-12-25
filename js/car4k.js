@@ -35,13 +35,33 @@ const AO_DIRECT = /* glsl */ `
 
 // Пол и стены зала тёмные: чёрный лак и хром в них теряют форму. Фотографы в таком случае ставят мягкий свет:
 // здесь это светлая полоса от пола к горизонту, которая видна только в отражениях. userData.studio — сила, 0 — выключить.
-const STRIP = (dir) => `uStudio * smoothstep( 0.03, -0.05, ${dir}.y ) * mix( 0.46, 0.12, smoothstep( 0.02, -0.5, ${dir}.y ) ) * vec3( 1.0, 0.985, 0.96 )`;
+const STRIP = (dir, k = 'uStudio') => `${k} * smoothstep( 0.03, -0.05, ${dir}.y ) * mix( 0.46, 0.12, smoothstep( 0.02, -0.5, ${dir}.y ) ) * vec3( 1.0, 0.985, 0.96 )`;
+
+// Свой рельеф машины (швы и складки, по развёртке исходника) под общей мелкой фактурой кожи и пластика.
+// K4_OWN — блеск у детали тоже свой: на серебре и чёрном глянце мелкой фактуры нет.
+const RELIEF = /* glsl */ `#include <normal_fragment_maps>
+#if defined( K4_RELIEF ) && defined( USE_MAP ) && defined( USE_NORMALMAP_TANGENTSPACE )
+  #ifdef K4_OWN
+    normal = normalize( mix( nonPerturbedNormal, normal, smoothstep( 0.32, 0.5, roughnessFactor ) ) );
+  #endif
+  mat3 reliefT = getTangentFrame( - vViewPosition, normal, vMapUv );
+  reliefT[ 0 ] *= faceDirection;
+  reliefT[ 1 ] *= faceDirection;
+  normal = normalize( reliefT * ( texture2D( uRelief, vMapUv ).xyz * 2.0 - 1.0 ) );
+#endif`;
 
 // studio — сила полосы для металла (хром решётки, диски); у большинства деталей её нет
-function patchAO(m, studio) {
+function patchAO(m, studio, relief) {
   if (studio) m.userData.studio = { value: studio };
+  if (relief) m.userData.relief = { value: null };
   m.onBeforeCompile = (s) => {
     s.fragmentShader = s.fragmentShader.replace('#include <aomap_fragment>', AO_DIRECT);
+    if (relief) {
+      s.uniforms.uRelief = m.userData.relief;
+      s.fragmentShader = s.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uRelief;')
+        .replace('#include <normal_fragment_maps>', RELIEF);
+    }
     if (!studio) return;
     s.uniforms.uStudio = m.userData.studio;
     s.fragmentShader = s.fragmentShader
@@ -52,24 +72,41 @@ function patchAO(m, studio) {
   radiance += ${STRIP('rMetal')};
 #endif`);
   };
-  m.customProgramCacheKey = () => (studio ? 'k4-metal' : 'k4-ao');
+  m.customProgramCacheKey = () => (studio ? 'k4-metal' : 'k4-ao') + (relief ? (m.userData.own ? '-own' : '-relief') : '');
 }
 
-// Лак
-function patchCoat(m) {
+const P = new THREE.Plane();
+
+// Лак. tone — двухцветная окраска: { planes, root, low, at }. Граница считается в каждой точке, вторая копия кузова не нужна.
+function patchCoat(m, tone) {
   m.userData.studio = { value: 1.5 };
   m.onBeforeCompile = (s) => {
     s.uniforms.uStudio = m.userData.studio;
+    if (tone) {
+      s.uniforms.uTone = { value: tone.at };
+      s.uniforms.uLow = { value: tone.low };
+      s.vertexShader = s.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform vec4 uTone[ 2 ];\nvarying vec2 vTone;')
+        .replace('#include <project_vertex>', /* glsl */ `#include <project_vertex>
+  vec4 toneAt = modelMatrix * vec4( transformed, 1.0 );
+  vTone = vec2( dot( uTone[ 0 ], toneAt ), dot( uTone[ 1 ], toneAt ) ); // метров до границы: выше — плюс`);
+      s.fragmentShader = s.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec4 uLow;\nvarying vec2 vTone;')
+        .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
+  float toneH = min( vTone.x, vTone.y ), toneW = 0.7 * fwidth( toneH ), tone = smoothstep( - toneW, toneW, toneH );
+  diffuseColor.rgb = mix( uLow.rgb, diffuseColor.rgb, tone );`);
+    }
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uStudio;')
       .replace('#include <lights_fragment_maps>', /* glsl */ `#include <lights_fragment_maps>
 #if defined( USE_CLEARCOAT ) && defined( RE_IndirectSpecular )
   vec3 rCoat = inverseTransformDirection( reflect( - geometryViewDir, geometryClearcoatNormal ), viewMatrix );
-  clearcoatRadiance += ${STRIP('rCoat')};
+  clearcoatRadiance += ${STRIP('rCoat', tone ? 'mix( uLow.a, uStudio, tone )' : 'uStudio')};
 #endif`)
       .replace('#include <aomap_fragment>', AO_DIRECT);
   };
-  m.customProgramCacheKey = () => 'k4-coat';
+  m.customProgramCacheKey = () => (tone ? 'k4-coat2' : 'k4-coat');
+  if (tone) m.onBeforeRender = () => tone.planes.forEach((p, i) => { P.copy(p).applyMatrix4(tone.root.matrixWorld); tone.at[i].set(P.normal.x, P.normal.y, P.normal.z, P.constant); });
 }
 
 // Стекло: цвет стекла ослабляет то, что за ним, а отражение складывается поверх целиком.
@@ -89,7 +126,7 @@ function patchGlass(m) {
   m.customProgramCacheKey = () => 'k4-glass';
 }
 
-// color — как в js/data.js: { hex, metal, matte }
+// color — как в js/data.js: { hex, metal, matte, lower }
 export function setPaint4k(car, c) {
   const m = car.paint;
   if (!m) return;
@@ -99,8 +136,9 @@ export function setPaint4k(car, c) {
   m.specularIntensity = c.metal || c.matte ? 1 : 0.22; // у глянцевой краски блестит лак, а не сам пигмент — чёрный остаётся чёрным
   m.clearcoat = c.matte ? 0 : 1;
   m.clearcoatRoughness = 0.012;
-  const { r, g, b } = m.color, lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  if (m.userData.studio) m.userData.studio.value = 1.6 - 0.9 * Math.min(1, lum / 0.08); // светлым и ярким цветам лишний свет не нужен
+  const studio = ({ r, g, b }) => 1.6 - 0.9 * Math.min(1, (0.2126 * r + 0.7152 * g + 0.0722 * b) / 0.08); // светлым и ярким цветам лишний свет не нужен
+  if (m.userData.studio) m.userData.studio.value = studio(m.color);
+  if (car.tone) { const low = new THREE.Color(c.lower || c.hex); car.tone.low.set(low.r, low.g, low.b, studio(low)); }
   m.needsUpdate = true;
 }
 
@@ -184,10 +222,11 @@ async function pool(list, n, fn) {
 }
 
 // Готовая к сцене машина: нос в +x, колёса на y = 0, длина L.
-// entry — запись из index.json. step(fn) — как выполнить очередной кусок работы: в зале — по куску за кадр, чтобы прогулка не дёргалась.
-export async function loadCar4k(entry, { L, envMap, renderer, color, signal, onProgress, step = now }) {
+// entry — запись из index.json. tone — границы двух цветов (tonePlanes в js/cars.js), если такая окраска есть. step(fn) — как выполнить очередной кусок работы: в зале — по куску за кадр, чтобы прогулка не дёргалась.
+export async function loadCar4k(entry, { L, tone, envMap, renderer, color, signal, onProgress, step = now }) {
   const group = new THREE.Group();
   const car = { group, scene: null, paint: null, mats: [], own: [], scale: 1 };
+  if (tone) car.tone = { planes: tone, root: group, low: new THREE.Vector4(), at: tone.map(() => new THREE.Vector4()) };
   const stop = new AbortController(); // одна картинка не загрузилась — остальные не качаем
   signal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
   try {
@@ -211,17 +250,18 @@ export async function loadCar4k(entry, { L, envMap, renderer, color, signal, onP
         const m = src.isMeshPhysicalMaterial ? src : new THREE.MeshPhysicalMaterial();
         if (m !== src) THREE.MeshStandardMaterial.prototype.copy.call(m, src), (m.defines = { STANDARD: '', PHYSICAL: '' });
         const { k4: kind = src.name, maps = {} } = src.userData;
-        m.userData = { k4: kind };
+        m.userData = { k4: kind, ...(maps.own && { own: true }) };
         m.name = 'k4-' + kind;
         // det — рельеф и блеск ложатся по отдельной развёртке: мелкая фактура кожи поверх картинки исходника
-        const put = (name, key) => { if (!use.has(name)) use.set(name, []); use.get(name).push([m, key, DETAIL.has(key) ? maps.det : 0]); };
-        for (const k of ['map', 'normalMap', 'aoMap', 'emissiveMap']) if (maps[k]) put(maps[k], k);
+        // own — а блеск — по развёртке исходника
+        const put = (name, key) => { if (!use.has(name)) use.set(name, []); use.get(name).push([m, key, DETAIL.has(key) && !(maps.own && key !== 'normalMap') ? maps.det : 0]); };
+        for (const k of ['map', 'normalMap', 'aoMap', 'emissiveMap', 'relief']) if (maps[k]) put(maps[k], k);
         if (maps.orm) { put(maps.orm, 'roughnessMap'); if (m.metalness > 0) put(maps.orm, 'metalnessMap'); }
         m.normalScale.setScalar(maps.ns ?? 1);
         m.aoMapIntensity = maps.aos ?? 1;
         if (GLASS.has(kind)) patchGlass(m);
-        else if (COAT.has(kind)) patchCoat(m);
-        else patchAO(m, maps.studio);
+        else if (COAT.has(kind)) patchCoat(m, kind === 'paint' ? car.tone : null);
+        else patchAO(m, maps.studio, maps.relief);
         if (kind === 'paint') car.paint = m;
         mats.set(src, m);
         car.mats.push(m);
@@ -240,11 +280,39 @@ export async function loadCar4k(entry, { L, envMap, renderer, color, signal, onP
     // после поворота на 90°: x сцены = z исходника, z сцены = −x исходника
     scene.position.set(-c.z * s, -b.min.y * s, c.x * s);
 
+    // Двери: детали с пометкой door поворачиваются вокруг петли (место петли записано при сборке, в координатах исходника)
+    if (entry.doors) {
+      const pivots = new Map(), list = [];
+      scene.updateMatrixWorld(true);
+      scene.traverse((o) => o.userData.door && list.push(o));
+      for (const o of list) {
+        const d = entry.doors[o.userData.door];
+        if (!pivots.has(o.userData.door)) {
+          const p = new THREE.Group();
+          p.position.set(d[0], d[1], d[2]);
+          scene.add(p);
+          p.updateMatrixWorld(true);
+          pivots.set(o.userData.door, { p, sign: d[3] });
+        }
+        pivots.get(o.userData.door).p.attach(o);
+      }
+      let at = 0;
+      car.setDoors = (angle) => {
+        if (angle === at) return;
+        at = angle;
+        for (const { p, sign } of pivots.values()) {
+          p.rotation.y = sign * angle;
+          p.updateMatrix(); // в зале матрицы машины сами не пересчитываются
+          p.matrixWorldNeedsUpdate = true;
+        }
+      };
+    }
+
     // Тень под машиной: посчитана вместе с затенением
     const shade = Object.keys(entry.tex).find((n) => n.endsWith('/ground'));
     if (shade) {
       const plane = new THREE.PlaneGeometry(entry.ground[0] * s, entry.ground[1] * s), uv = plane.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i)); // на картинке длина машины идёт сверху вниз (верх — багажник), ширина — слева направо
       car.ground = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ name: 'k4-ground', color: 0x000000, transparent: true, opacity: 0.92, depthWrite: false, toneMapped: false }));
       car.ground.rotation.x = -Math.PI / 2;
       car.ground.position.y = 0.008;
@@ -267,6 +335,12 @@ export async function loadCar4k(entry, { L, envMap, renderer, color, signal, onP
         else car.own.push(t);
       }
       for (const [m, key, channel] of list) {
+        if (key === 'relief') {
+          m.userData.relief.value = t;
+          Object.assign(m.defines, { K4_RELIEF: '' }, m.userData.own && { K4_OWN: '' });
+          m.needsUpdate = true;
+          continue;
+        }
         if (key === 'aoMap') t.channel = 1;
         let own = t;
         if (channel) { own = m[key === 'metalnessMap' ? 'roughnessMap' : key] ?? null; if (!own || own.source !== t.source) car.own.push((own = onChannel(t, channel))); }

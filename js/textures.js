@@ -140,16 +140,16 @@ export function pillarSignTexture() {
 
 export function plateTexture() {
   const [c, g] = mk(512, 112);
-  g.fillStyle = '#fbfbfb';
+  g.fillStyle = '#0e0f11';
   g.fillRect(0, 0, 512, 112);
-  g.strokeStyle = '#9a9a9a';
-  g.lineWidth = 4;
-  g.strokeRect(4, 4, 504, 104);
-  drawLogo(g, 34, 30, 52, RED);
-  g.fillStyle = '#2b2d31';
-  g.font = `700 46px ${FONT}`;
+  g.strokeStyle = '#5b5f64';
+  g.lineWidth = 3;
+  g.strokeRect(3, 3, 506, 106);
+  drawLogo(g, 28, 32, 48, '#f3f4f5');
+  g.fillStyle = '#f3f4f5';
+  g.font = `600 48px ${FONT}`;
   g.textBaseline = 'middle';
-  g.fillText('Abozor Premium', 112, 60);
+  g.fillText('Abozor Premium', 98, 58, 390);
   return toTex(c);
 }
 
@@ -266,8 +266,18 @@ export function cloudTexture() {
   return toTex(c);
 }
 
-export function blobTexture() {
+export function blobTexture(moto = false) {
   const [c, g] = mk(256, 256);
+  if (moto) { // мотоцикл: узкая тень вдоль рамы и два колеса друг за другом, а не четыре по углам
+    g.fillStyle='rgba(0,0,0,.6)';
+    g.filter='blur(13px)';
+    g.fillRect(46,90,164,76);
+    g.fillStyle='rgba(0,0,0,.8)';
+    g.filter='blur(5px)';
+    for(const x of [54,202]) g.fillRect(x-17,111,34,34);
+    g.filter='none';
+    return toTex(c, { srgb: false });
+  }
   // Blurred chassis footprint and four denser tire contacts.
   g.fillStyle='rgba(0,0,0,.78)';
   g.filter='blur(12px)';

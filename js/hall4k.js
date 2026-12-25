@@ -3,6 +3,7 @@
 // прежняя снова становится обычной. На телефонах, на встроенной графике и при нехватке скорости всё остаётся как было.
 import * as THREE from 'three';
 import { load4kIndex, loadCar4k, disposeCar4k, disposeShared4k, setPaint4k, setEnv4k, captureEnv } from './car4k.js';
+import { tonePlanes } from './cars.js';
 
 // Свободное место в зале: отсюда снимаются отражения, сюда же машина встаёт в режиме «вплотную».
 export const STAGE = { x: 17, z: -12.5, ry: 0.42 };
@@ -140,7 +141,7 @@ export function createHall4k({ renderer, scene, camera, hall, reflection, dayNig
       await shoot();
       ctl.signal.throwIfAborted();
       car = await loadCar4k(entry, {
-        L: o.spec.L, envMap: env.texture, renderer, color: o.spec.colors[o.colorIndex], signal: ctl.signal, step,
+        L: o.spec.L, tone: o.spec.twoTone && tonePlanes(o.spec), envMap: env.texture, renderer, color: o.spec.colors[o.colorIndex], signal: ctl.signal, step,
         onProgress: (k) => { my.progress = k; if (job === my) changed(); },
       });
       await compile(car, ctl.signal);
@@ -198,6 +199,7 @@ export function createHall4k({ renderer, scene, camera, hall, reflection, dayNig
     // Каждый кадр. want — чья карточка открыта (−1 — ничего нового не нужно, показанная машина остаётся).
     update(want) {
       work();
+      cur?.car.setDoors?.(cur.o.root.motion?.angle ?? 0); // двери — вместе с обычной моделью, спрятанной под этой
       if (off || !list) return;
       const k = scene.environmentIntensity; // во время перехода день/вечер отражения на секунду тускнеют у всех одинаково
       if (k !== dip || dayNight.shown !== envNight) {

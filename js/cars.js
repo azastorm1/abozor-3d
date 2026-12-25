@@ -51,6 +51,7 @@ function shared() {
     meshGrille: new THREE.MeshStandardMaterial({ map: T.meshGrilleTexture(), metalness: 0.5, roughness: 0.4 }),
     ram: new THREE.MeshStandardMaterial({ map: T.letteringTexture('RAM'), transparent: true, metalness: 0.9, roughness: 0.2, alphaTest: 0.3 }),
     shadow: new THREE.MeshBasicMaterial({ map: T.blobTexture(), transparent: true, depthWrite: false, color: 0x000000, opacity: 0.85 }),
+    shadow2: new THREE.MeshBasicMaterial({ map: T.blobTexture(true), transparent: true, depthWrite: false, color: 0x000000, opacity: 0.85 }),
   };
   return S;
 }
@@ -448,7 +449,7 @@ export function buildCar(spec, opts = {}) {
       const tz = (cw / 2) * scaleAt(ty) + 0.006;
       if (style.startsWith('bmw')) box(cp.x0 - cp.x3 - 0.25, 0.022, 0.012, M.chrome, (cp.x0 + cp.x3) / 2 - 0.02, ty, side * tz);
       if (paintLower) {
-        const sy = spec.twoTone;
+        const sy = spec.twoTone[0][0];
         box(L * 0.62, 0.016, 0.01, M.chrome, 0, sy, side * (halfAt(0, sy) + 0.004));
       }
     });
@@ -626,20 +627,25 @@ export function setCarColor(root, c) {
   for (const m of lowers || (paintLower ? [paintLower] : [])) applyColor(m, c.lower || c.hex, c);
 }
 
-// Двухцветная окраска делится по высоте плоскостями отсечения (в мировых координатах).
-export function setupTwoTone(root, baseY) {
+// Граница двух цветов (spec.twoTone в data.js) — плоскости в координатах машины: нос в +x, колёса на y = 0; верхний цвет — над всеми.
+export const tonePlanes = (spec) => spec.twoTone.map(([y, k]) => new THREE.Plane(new THREE.Vector3(-k, 1, 0), -y).normalize());
+
+// Двухцветная окраска обычной модели: верх и низ — две копии кузова, лишнее срезают плоскости отсечения.
+// Они считаются в мировых координатах, поэтому едут за машиной: подиум крутится, на тест-драйве кузов наклоняется.
+export function setupTwoTone(root) {
   const { paint, paintLower, paints, lowers, spec } = root.userData;
   const up = paints || [paint];
   const low = lowers || (paintLower ? [paintLower] : []);
   if (!low.length) return;
-  const y = baseY + spec.twoTone;
-  for (const m of up) m.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 1, 0), -y)];
-  for (const m of low) m.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), y)];
+  const planes = tonePlanes(spec), above = planes.map((p) => p.clone()), below = planes.map((p) => p.clone());
+  const follow = () => planes.forEach((p, i) => { above[i].copy(p).applyMatrix4(root.matrixWorld); below[i].copy(above[i]).negate(); });
+  for (const m of up) { m.clippingPlanes = above; m.onBeforeRender = follow; }
+  for (const m of low) { m.clippingPlanes = below; m.clipIntersection = true; m.onBeforeRender = follow; }
 }
 
 // Мягкая тень-пятно под машиной (для GLB-моделей).
 export function shadowMesh(L, W) {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(L * 1.25, W * 1.5), shared().shadow);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(L * 1.25, W * 1.5), L < 3 ? shared().shadow2 : shared().shadow); // короче 3 м — мотоцикл
   m.name = 'shadow';
   m.rotation.x = -Math.PI / 2;
   m.position.y = 0.02;

@@ -49,9 +49,10 @@ export function rigCar(group, spec) {
     }
   }
   if(!buckets.size) return;
-  let open=0;
+  let open=0, angle=0;
   const axis=new THREE.Vector3(-1,0.38,0).normalize();
   return {
+    get angle(){ return angle; },
     doors:doors.length, wheels:wheels.length, steering:!!steering,
     drive(distance,angle){
       for(const {pivot,r,front} of wheels){
@@ -63,7 +64,8 @@ export function rigCar(group, spec) {
     display(dt,target){
       if(open===target) return false;
       open+=Math.sign(target-open)*Math.min(Math.abs(target-open),dt*1.4);
-      for(const {pivot,sign} of doors) pivot.rotation.y=sign*open*open*(3-2*open)*0.94;
+      angle=open*open*(3-2*open)*0.94;
+      for(const {pivot,sign} of doors) pivot.rotation.y=sign*angle;
       return true;
     }
   };

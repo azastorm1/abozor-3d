@@ -45,6 +45,7 @@ export function createReflectionTwins(floor, scene) {
     for (const k of LIVE) if (k in src) t[k] = src[k];
     t.envMap = src.envMap;
     t.clippingPlanes = src.clippingPlanes;
+    t.clipIntersection = src.clipIntersection;
     t.visible = src.visible;
     return t;
   }

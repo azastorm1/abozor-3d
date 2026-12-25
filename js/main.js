@@ -153,11 +153,11 @@ async function init() {
     if (spec.podium) {
       root.position.set(0, 0.16, 0);
       showroom.podium.add(root);
-      setupTwoTone(root, 0.16);
+      setupTwoTone(root);
     } else {
       root.position.set(spec.pos[0], 0, spec.pos[1]);
       scene.add(root);
-      setupTwoTone(root, 0);
+      setupTwoTone(root);
       collider = { type: 'box', x: spec.pos[0], z: spec.pos[1], hx: spec.L / 2 + 0.05, hz: spec.W / 2 + 0.05, rot: root.rotation.y, h: spec.H };
       colliders.push(collider);
     }
@@ -187,15 +187,15 @@ async function init() {
       ...base, ...d.card,
       L: d.L ?? bL, W: d.W ?? bW, H: d.H ?? bH,
       pos: d.pos, heading: d.heading, decor: true,
-      // клон на подиум не ставим; двухцветный верх оставляем только там, где он нужен (бордово-чёрный Maybach)
-      podium: false, twoTone: d.twoTone ? base.twoTone || 0.6 : 0,
+      // клон на подиум не ставим; две краски — вторая копия кузова, поэтому только там, где они есть в палитре (Maybach)
+      podium: false, twoTone: d.twoTone ? base.twoTone : 0,
     };
     const colorIndex = clamp(d.color ?? 0, 0, spec.colors.length - 1);
     const car = buildCar({ ...spec, colors: [spec.colors[colorIndex]] });
     car.position.set(d.pos[0], 0, d.pos[1]);
     car.rotation.y = d.heading - Math.PI / 2;
     scene.add(car);
-    if (spec.twoTone) setupTwoTone(car, 0);
+    if (spec.twoTone) setupTwoTone(car);
     const collider = { type: 'box', x: d.pos[0], z: d.pos[1], hx: spec.L / 2 + 0.05, hz: spec.W / 2 + 0.05, rot: car.rotation.y, h: spec.H };
     colliders.push(collider);
     const index = carObjs.length;
@@ -420,7 +420,7 @@ async function loadModels() {
         if(state==='card' && carObjs[current]===o) doorControl(o.root);
         const i = carObjs.indexOf(o);
         setCarColor(o.root, o.spec.colors[o.colorIndex]);
-        setupTwoTone(o.root, o.spec.podium ? 0.16 : 0);
+        setupTwoTone(o.root);
         o.root.traverse((n) => (n.userData.pick = { type: 'car', index: i }));
         o.ready = true; // на этом месте уже можно показывать машину «4K»
       } catch (e) {
@@ -447,7 +447,7 @@ async function loadModels() {
       if (p.decor) {
         // цвет могли сменить, пока модель собиралась; нажимаемость переносим на новую модель
         setCarColor(p.root, p.spec.colors[p.colorIndex]);
-        if (p.spec.twoTone) setupTwoTone(p.root, 0);
+        if (p.spec.twoTone) setupTwoTone(p.root);
         const index = carObjs.indexOf(p);
         p.root.traverse((n) => (n.userData.pick = { type: 'car', index }));
         p.ready = true;
@@ -1153,7 +1153,7 @@ async function buildDriveCar(i) {
     } catch (e) { console.warn('3D-модель для тест-драйва не загрузилась:', id, e); }
   }
   setCarColor(root, o.spec.colors[o.colorIndex]);
-  if (o.spec.twoTone) setupTwoTone(root, 0);
+  if (o.spec.twoTone) setupTwoTone(root);
   return root;
 }
 
