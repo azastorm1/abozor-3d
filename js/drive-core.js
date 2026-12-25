@@ -29,6 +29,11 @@ export function makeTrack(nodes = NODES, step = 2) {
     const a = dense[i - 1], b = dense[i % dense.length];
     len.push(len[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
   }
+  return finish(dense, len, step);
+}
+
+// Равные отрезки с касательной и нормалью. У каждой точки — сколько места влево и вправо: wl, wr до ограждения, hl, hr до края асфальта.
+function finish(dense, len, step) {
   const length = len[dense.length];
   const count = Math.round(length / step);
   const pts = [];
@@ -46,8 +51,57 @@ export function makeTrack(nodes = NODES, step = 2) {
     p.tz = (b.z - a.z) / l;
     p.nx = p.tz; // нормаль влево
     p.nz = -p.tx;
+    p.wl = p.wr = ROAD.wall;
+    p.hl = p.hr = ROAD.half;
   }
-  return { pts, length };
+  return { pts, length, lane: -2.8 };
+}
+
+const inside = (r, x, z) => x > r[0] && x < r[2] && z > r[1] && z < r[3];
+// Можно ли здесь ехать: внутри разрешённых прямоугольников и не в предмете.
+export function openAt(route, solids, x, z) {
+  if (!route.area.some((r) => inside(r, x, z))) return false;
+  return !solids.some((c) => {
+    if (c.type === 'circle') return Math.hypot(x - c.x, z - c.z) < c.r;
+    const dx = x - c.x, dz = z - c.z, co = Math.cos(c.rot || 0), si = Math.sin(c.rot || 0);
+    return Math.abs(dx * co - dz * si) < c.hx && Math.abs(dx * si + dz * co) < c.hz;
+  });
+}
+
+// Замкнутый маршрут из прямых и дуг. Место по сторонам измеряем по самому двору — стены, ограждения, стоящие машины.
+export function makeRoute(route, { solids = [], bumps = [], stones = [], stone }, step = 1) {
+  const C = route.corners, n = C.length, dense = [[route.x, route.start]];
+  for (let i = 0; i < n; i++) {
+    const [x, z, R] = C[i], a = C[(i - 1 + n) % n], b = C[(i + 1) % n];
+    const inn = [Math.sign(x - a[0]), Math.sign(z - a[1])], out = [Math.sign(b[0] - x), Math.sign(b[1] - z)];
+    const from = [x - inn[0] * R, z - inn[1] * R], mid = [from[0] + out[0] * R, from[1] + out[1] * R];
+    const line = (to) => { const p = dense[dense.length - 1], k = Math.ceil(Math.hypot(to[0] - p[0], to[1] - p[1]) / 0.5); for (let j = 1; j <= k; j++) dense.push([p[0] + (to[0] - p[0]) * j / k, p[1] + (to[1] - p[1]) * j / k]); };
+    line(from);
+    for (let j = 1; j <= 24; j++) { const t = (j / 24) * Math.PI / 2; dense.push([mid[0] - out[0] * R * Math.cos(t) + inn[0] * R * Math.sin(t), mid[1] - out[1] * R * Math.cos(t) + inn[1] * R * Math.sin(t)]); }
+    if (i === n - 1) { line([route.x, route.start]); dense.pop(); }
+  }
+  const len = [0];
+  for (let i = 1; i <= dense.length; i++) { const a = dense[i - 1], b = dense[i % dense.length]; len.push(len[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1])); }
+  const track = finish(dense, len, step), P = track.pts, N = P.length;
+  for (const p of P) for (const [key, s] of [['wl', 1], ['wr', -1]]) { let d = 0; while (d < 10 && openAt(route, solids, p.x + p.nx * s * (d + 0.1), p.z + p.nz * s * (d + 0.1))) d += 0.1; p[key] = d; }
+  for (const key of ['wl', 'wr']) for (let pass = 0; pass < 2; pass++) { // к узкому месту сужаемся плавно: машину отводит, а не отбрасывает
+    for (let i = 0; i < 2 * N; i++) P[(i + 1) % N][key] = Math.min(P[(i + 1) % N][key], P[i % N][key] + step * 0.3);
+    for (let i = 2 * N; i > 0; i--) P[(i - 1) % N][key] = Math.min(P[(i - 1) % N][key], P[i % N][key] + step * 0.3);
+  }
+  for (const p of P) p.hl = p.hr = Infinity; // обочины нет: асфальт от стены до стены
+  track.lane = 0;
+  track.assist = 0.45;
+  track.ahead = 3; // повороты тесные: на малом ходу смотрим ближе, чтобы не срезать углы
+  track.look = 1.8;
+  // высота неровности под колесом
+  track.ground = (x, z) => {
+    if (z > -51 || x > -56 || x < -97) return 0;
+    let y = 0;
+    for (const b of bumps) { const d = Math.abs(x - b.x); if (d < 0.17 && Math.abs(z - b.z) < b.half + 0.1) y = Math.max(y, 0.058 * (1 - (d / 0.17) ** 2)); }
+    for (const s of stones) { const d = (x - s.x) ** 2 + (z - s.z) ** 2, r2 = stone.r ** 2; if (d < r2) y = Math.max(y, stone.h * Math.sqrt(1 - d / r2)); }
+    return y;
+  };
+  return track;
 }
 
 // Ближайшая точка оси. С подсказкой (индексом прошлого шага) ищем только рядом — дёшево и без «перескоков».
@@ -78,24 +132,64 @@ export function carParams(spec) {
     grip: moto ? 10.5 : 9.5, // предел бокового ускорения, м/с²: быстрее — машина «недоворачивает»
     wheelbase: spec.L * 0.6,
     halfW: (spec.W || 1.9) / 2,
+    halfL: (spec.L || 4.8) / 2 - 0.12,
     gears: moto ? 5 : 6,
     moto,
   };
 }
 
 // Машина на дороге: index — точка оси, offset — сдвиг от неё (минус — вправо: правая полоса).
-export function newCar(track, index, offset = -2.8) {
+export function newCar(track, index, offset = track.lane) {
   const n = track.pts.length, i = ((index % n) + n) % n, p = track.pts[i];
   return {
     x: p.x + p.nx * offset, z: p.z + p.nz * offset, yaw: Math.atan2(-p.tz, p.tx),
     v: 0, vy: 0, yawRate: 0, gas: 0, pedal: 0, reverseHold: 0, steer: 0, i, lat: offset, offroad: false, hit: 0, accLong: 0, accLat: 0,
     time: 0, lapFrom: null, lap: 0, last: null, best: null, half: false,
+    lift: 0, liftV: 0, nod: 0, nodV: 0, sway: 0, swayV: 0, jolt: 0, // кузов на неровностях: высота, клевок, крен и сила толчка
   };
 }
 
+// Колёса по неровностям: средняя высота поднимает кузов, разница перед/зад — клевок, лево/право — крен. Кузов — на пружинах.
+function ride(s, v, h, track, p) {
+  const fx = Math.cos(s.yaw), fz = -Math.sin(s.yaw), a = p.wheelbase / 2, b = p.moto ? 0 : p.halfW * 0.82;
+  const y = (f, l) => track.ground(s.x + fx * f + fz * l, s.z + fz * f - fx * l); // l > 0 — левая сторона
+  const [fl, fr, rl, rr] = [y(a, b), y(a, -b), y(-a, b), y(-a, -b)];
+  const spring = (pos, vel, to, k, c) => { s[vel] += ((to - s[pos]) * k - s[vel] * c) * h; s[pos] += s[vel] * h; };
+  spring('lift', 'liftV', (fl + fr + rl + rr) / 4, 420, 15);
+  spring('nod', 'nodV', (fl + fr - rl - rr) / 2 / p.wheelbase, 360, 13);
+  spring('sway', 'swayV', b ? (fl + rl - fr - rr) / 4 / b : 0, 360, 13);
+  const top = Math.max(fl, fr, rl, rr);
+  if (top > 0.02) { s.jolt = Math.max(s.jolt, top * Math.abs(v) * 6); v *= 1 - Math.min(0.03, h * 0.055 * Math.abs(v)); } // быстро по «лежачему» — удар и потеря хода
+  return v;
+}
+
+// Двор тесный: у стены проверяем нос и корму по отдельности, каждый — по месту там, где он находится.
+// Нос, которым едем в стену, отворачивает вдоль неё; остальное просто отодвигает машину.
+function bumpers(s, v, h, track, p) {
+  for (const e of [p.halfL, -p.halfL]) {
+    const fx = Math.cos(s.yaw), fz = -Math.sin(s.yaw), x = s.x + fx * e, z = s.z + fz * e;
+    const i = nearest(track, x, z, s.i), q = track.pts[i], lat = lateral(track, i, x, z), side = Math.sign(lat);
+    const over = Math.abs(lat) + p.halfW * 0.95 - (side > 0 ? q.wl : q.wr);
+    if (over <= 0) continue;
+    const into = (fx * q.nx + fz * q.nz) * side * Math.sign(v), left = fz * q.nx - fx * q.nz; // left — насколько левый бок машины смотрит по нормали
+    const lead = into > 0 && e * v > 0, turn = lead && Math.abs(left) > 0.3 ? 0.65 : 0;
+    s.x -= q.nx * side * over * (1 - turn);
+    s.z -= q.nz * side * over * (1 - turn);
+    if (turn) s.yaw = wrap(s.yaw + clamp((-side * over * turn) / (e * left), -0.06, 0.06));
+    if (!lead) continue;
+    s.hit = Math.max(s.hit, into * Math.abs(v));
+    v *= 1 - Math.min(0.5, into * into * 6 * h);
+    s.vy *= 0.25;
+    if (s.yawRate * side * Math.sign(e * left) > 0) s.yawRate *= 0.5;
+  }
+  return v;
+}
+
 function sub(s, input, h, track, p) {
-  const throttle = clamp(input.throttle || 0, 0, 1), brake = clamp(input.brake || 0, 0, 1), turn = clamp(input.steer || 0, -1, 1);
+  const throttle = clamp(input.throttle || 0, 0, 1), brake = clamp(input.brake || 0, 0, 1), want = clamp(input.steer || 0, -1, 1);
   const v0 = s.v;
+  // В узком дворе, пока руль отпущен, машина сама слегка держится проезда.
+  const turn = want || !track.assist || v0 < 1 || !throttle ? want : clamp(autoSteer(s, track), -track.assist, track.assist);
   s.gas += (throttle - s.gas) * (1 - Math.exp(-h * 7));
   s.pedal += (brake - s.pedal) * (1 - Math.exp(-h * 13));
   const mu = s.offroad ? 0.48 : 0.96;
@@ -133,8 +227,9 @@ function sub(s, input, h, track, p) {
 
   s.i = nearest(track, s.x, s.z, s.i);
   s.lat = lateral(track, s.i, s.x, s.z);
-  s.offroad = Math.abs(s.lat) > ROAD.half - p.halfW * 0.5;
-  const limit = ROAD.wall - p.halfW;
+  const at = track.pts[s.i];
+  s.offroad = Math.abs(s.lat) > (s.lat > 0 ? at.hl : at.hr) - p.halfW * 0.5;
+  const limit = Math.max(0.15, (s.lat > 0 ? at.wl : at.wr) - p.halfW);
   if (Math.abs(s.lat) > limit) { // ограждение: не пускаем, гасим скорость и разворачиваем вдоль него
     const q = track.pts[s.i], side = Math.sign(s.lat), over = s.lat - side * limit;
     s.x -= q.nx * over;
@@ -150,6 +245,7 @@ function sub(s, input, h, track, p) {
       s.yaw = wrap(s.yaw + wrap(along - s.yaw) * Math.min(1, h * (2 + 6 * into)));
     }
   }
+  if (track.ground) { v = bumpers(s, v, h, track, p); v = ride(s, v, h, track, p); }
   s.accLong = (v - v0) / h;
   s.accLat = sideForce;
   s.v = v;
@@ -162,7 +258,7 @@ export function stepCar(s, input, dt, track, p) {
   const n = track.pts.length;
   const steps = Math.max(1, Math.ceil(dt * 120));
   const before = s.i;
-  s.hit = 0;
+  s.hit = s.jolt = 0;
   for (let k = 0; k < steps; k++) sub(s, input, dt / steps, track, p);
   s.time += dt;
   // Круг: пересекли старт по ходу движения, побывав на середине кольца.
@@ -195,9 +291,9 @@ export function engineState(v, throttle, p) {
 }
 
 // Подсказка «куда рулить», чтобы ехать по оси полосы: нужна автотестам и сбросу на дорогу не нужна.
-export function autoSteer(s, track, offset = -2.8, ahead = 8) {
+export function autoSteer(s, track, offset = track.lane, ahead = track.ahead ?? 8) {
   const n = track.pts.length;
-  const p = track.pts[(s.i + ahead + Math.round(Math.abs(s.v) / 6)) % n];
+  const p = track.pts[(s.i + ahead + Math.round(Math.abs(s.v) / (track.look || 6))) % n];
   const tx = p.x + p.nx * offset - s.x, tz = p.z + p.nz * offset - s.z;
   return clamp(wrap(Math.atan2(-tz, tx) - s.yaw) * 2.5, -1, 1);
 }

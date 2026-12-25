@@ -29,11 +29,46 @@ export const TREE = { x: 8.6, z: -3.3 };
 // half — половина проёма; inside и outside — где встать по обе стороны, [x, z].
 export const MAIN_DOOR = { x: 0, z: 0, half: 1.9, h: 3.2, inside: [0, -2.6], outside: [0, 3.4] };
 
-// Улица. Из главной двери налево (это +x) вдоль фасада, за углом Abozor — переулок: слева его восточная стена
-// с воротами и дверью, прямо Toyota Service, справа Toyota Salon. Всё стоит на своём месте рядом с залом.
-// x0 — наружная грань восточной стены Abozor; gapX — западная стена Toyota Salon (между ними проезд с улицы);
-// z0 и z1 — стороны переулка (Toyota Service и Toyota Salon); x1 — его дальний конец.
-export const ALLEY = { x0: HALL.maxX + 0.4, gapX: HALL.maxX + 7.4, x1: HALL.maxX + 36.4, z0: -16.9, z1: -7.9 };
+// Улица. Всё за восточным углом повторяет видео прохода вокруг настоящего салона (abozor2.mp4, ночь); расстояния оценены
+// по шагам и кадрам, это не обмер. Из главной двери налево (+x) вдоль фасада, за углом — переулок вдоль восточной стены Abozor:
+// по одну сторону ворота и дверь Abozor, по другую Toyota Salon (у дороги) и Toyota Service (глубже).
+// В конце переулка баннер; от него налево, за салоном, — длинный проезд: здесь ездят на тест-драйве.
+// x0 — наружная грань восточной стены Abozor; gapX — фасады Toyota; x1 — их дальняя сторона; z0 — баннер.
+export const ALLEY = { x0: HALL.maxX + 0.4, gapX: HALL.maxX + 10.4, x1: HALL.maxX + 34.4, z0: -58 };
+export const TOYOTA = { salon: [-13.5, 0], service: [-30, -13.5] }; // по z вдоль переулка
+// Двор и задний проезд. lane — между ограждениями: x от дальнего конца к баннеру, z от забора к гаражу.
+export const YARD = {
+  lane: { x0: -100, x1: 44, z0: -56.4, z1: -51.6 },
+  garage: { x0: 5, x1: 40, z0: -50.6, z1: -31.5 }, // навес, под которым стоят машины
+  parking: { x0: ALLEY.gapX, x1: 57, z0: -52, z1: -30 }, // машины носом к стене, за сервисом
+  link: { x0: -108, x1: -100 }, // выезд с дальнего конца на улицу
+};
+// Проверочный участок заднего проезда: «лежачие полицейские» (full — сплошные во всю ширину) и «камни» двумя дорожками.
+// По ним же подпрыгивает машина в тест-драйве.
+export const BUMPS = [
+  ...Array.from({ length: 9 }, (_, i) => ({ x: -69.4 - i * 2.1, z: i % 2 ? -55.05 : -52.95, half: 1.0 })),
+  ...[-91, -93.3, -95.6].map((x) => ({ x, z: -54, half: 2.16, full: true })),
+];
+export const STONE = { r: 0.235, h: 0.05 };
+export const STONES = [-52.95, -55.1].flatMap((z, k) => Array.from({ length: 57 }, (_, n) => {
+  const i = Math.floor(n / 3), j = n % 3, wob = (m) => Math.sin((n + k * 57) * m) * 0.03;
+  return { x: -57.6 - i * 0.5 - (j % 2) * 0.25 + wob(12.9), z: z + (j - 1) * 0.5 + wob(78.2) };
+}));
+// Маршрут тест-драйва вокруг квартала: переулок → улица → дальний въезд → проверочный участок → задний проезд → баннер.
+// Углы кольца с радиусом поворота; едем по часовой стрелке. area — где может ехать машина: [x0, z0, x1, z1].
+export const ROUTE = {
+  start: -22, // z старта в переулке, у ворот Abozor
+  x: 45, // ось переулка
+  corners: [[45, 21.8, 7.5], [-104, 21.8, 9], [-104, -54, 7], [45, -54, 7]],
+  area: [
+    [-103, -56.2, 41, -51.8], [-103, -56.9, -14, -51.6], // задний проезд: между ограждениями и там, где их нет
+    [40.6, -57, 56.6, -46.4], [41.2, -47, 56.6, -43.4], [ALLEY.x0 + 1.8, -50, ALLEY.gapX - 0.3, 9.4], // площадка у баннера, переулок
+    [ALLEY.x0 + 0.6, 9.2, ALLEY.gapX - 0.4, 19], [-112, 18.2, 80, 31.7], // выезд из переулка, проезжая часть
+    [YARD.link.x0 + 0.2, -57, YARD.link.x1 - 0.2, 19], // дальний въезд
+  ],
+  // сквозь что камере позади машины смотреть нельзя
+  blocks: [[-24.6, -28.8, 40.7, 0.3], [ALLEY.gapX - 0.3, -30.2, 75, 0.4], [-22.2, -51.4, 5, -51], [-61.2, -51.4, -34, -46], [-78.2, -50.9, -65.8, -45], [-200, -70, 42.4, -57.1], [42.4, -70, 57.4, -57.6], [40.6, -48.9, 42.7, -46.3], [-100.1, -0.8, -24.4, 0.1]],
+};
 // Проезжая часть перед салоном: z кромок. parking — край тротуара у салона, verge — газон между парковкой и дорогой.
 export const ROAD = { parking: 9, verge: [16.8, 18], z0: 18, z1: 32, farWalk: 37 };
 
@@ -44,16 +79,19 @@ export const WALK = {
   hall: [[HALL.minX, HALL.minZ, HALL.maxX, HALL.maxZ - 0.15], DOORWAY],
   street: [
     DOORWAY,
-    [-33, 0.1, 80, ROAD.farWalk], // тротуар, парковка, дорога и дальний тротуар
-    [ALLEY.x0, ALLEY.z1 - 1.5, ALLEY.gapX, 1.6], // проезд в переулок
-    [ALLEY.x0, ALLEY.z0, ALLEY.x1, ALLEY.z1], // сам переулок
+    [-112, 0.1, 80, ROAD.farWalk], // тротуар, парковка, дорога и дальний тротуар
+    [ALLEY.x0, -50, ALLEY.gapX, 1.6], // переулок
+    [YARD.garage.x1 + 1, -57.4, 57, -43], // площадка у баннера
+    [YARD.parking.x0 - 1, YARD.parking.z0, YARD.parking.x1, YARD.parking.z1],
+    [YARD.lane.x0 - 3, YARD.lane.z0, YARD.lane.x1, YARD.lane.z1], // задний проезд
+    [YARD.link.x0, -57, YARD.link.x1, 2],
   ],
 };
 
 // Помещения Toyota стоят отдельно, далеко от зала; переход в них — через короткое затемнение.
 // Границы — где можно ходить; far — дальняя граница отрисовки камеры в этом месте.
 export const ROOMS = {
-  street: { minX: ALLEY.x0, maxX: ALLEY.x1, minZ: ALLEY.z0, maxZ: ALLEY.z1, H: 6.5, far: 1200 },
+  street: { minX: ALLEY.x0, maxX: ALLEY.gapX, minZ: ALLEY.z0, maxZ: 0, H: 6.5, far: 1200 },
   service: { minX: 600, maxX: 622, minZ: -18, maxZ: 0, H: 5, far: 60 },
   salon: { minX: 700, maxX: 720, minZ: -14, maxZ: 0, H: 5, far: 60 },
 };
@@ -61,14 +99,14 @@ export const ROOMS = {
 // Все ворота и двери. space — где стоит, pair — с какой соединена (обе должны ссылаться друг на друга).
 // wall: 'x' — стена поперёк оси x (проём тянется по z), 'z' — стена вдоль x (проём по x). at — координата стены,
 // from…to — проём, into — в какую сторону от стены помещение (+1 или -1), h — высота, sign — название.
-// noSign — таблички над проёмом нет (на улице крупные вывески уже на самих зданиях); noSpot — без своей метки.
+// noSign — таблички над проёмом нет (на улице крупные вывески уже на самих зданиях); noSpot — без своей метки; dark — тёмное полотно с окошками.
 export const DOORS = [
   { id: 'hall-gate', space: 'hall', pair: 'street-gate', kind: 'gate', wall: 'x', at: HALL.maxX, into: -1, from: -15.2, to: -10.6, h: 3.6, sign: 'Toyota Service' },
-  { id: 'hall-door', space: 'hall', pair: 'street-door', kind: 'door', wall: 'x', at: HALL.maxX, into: -1, from: -5.4, to: -3.2, h: 2.7, sign: 'Toyota Salon' },
+  { id: 'hall-door', space: 'hall', pair: 'street-door', kind: 'door', wall: 'x', at: HALL.maxX, into: -1, from: -9.6, to: -7.8, h: 2.5, sign: 'Toyota Salon' },
   { id: 'street-gate', space: 'street', pair: 'hall-gate', kind: 'gate', wall: 'x', at: ALLEY.x0, into: 1, from: -15.2, to: -10.6, h: 3.6, sign: 'Abozor Premium', noSign: true },
-  { id: 'street-door', space: 'street', pair: 'hall-door', kind: 'door', wall: 'x', at: ALLEY.x0, into: 1, from: -5.4, to: -3.2, h: 2.7, sign: 'Abozor Premium', noSign: true, noSpot: true },
-  { id: 'street-service', space: 'street', pair: 'service-exit', kind: 'gate', wall: 'z', at: ALLEY.z0, into: 1, from: ALLEY.x0 + 11, to: ALLEY.x0 + 15.4, h: 3.6, sign: 'Toyota Service', noSign: true },
-  { id: 'street-salon', space: 'street', pair: 'salon-exit', kind: 'door', wall: 'z', at: ALLEY.z1, into: -1, from: ALLEY.x0 + 12.1, to: ALLEY.x0 + 14.3, h: 2.7, sign: 'Toyota Salon', noSign: true },
+  { id: 'street-door', space: 'street', pair: 'hall-door', kind: 'door', wall: 'x', at: ALLEY.x0, into: 1, from: -9.6, to: -7.8, h: 2.5, sign: 'Abozor Premium', noSign: true, noSpot: true },
+  { id: 'street-service', space: 'street', pair: 'service-exit', kind: 'gate', wall: 'x', at: ALLEY.gapX, into: -1, from: -19.6, to: -15.4, h: 3.6, sign: 'Toyota Service', noSign: true, dark: true },
+  { id: 'street-salon', space: 'street', pair: 'salon-exit', kind: 'door', wall: 'x', at: ALLEY.gapX, into: -1, from: -12.0, to: -10.0, h: 2.7, sign: 'Toyota Salon', noSign: true },
   { id: 'service-exit', space: 'service', pair: 'street-service', kind: 'gate', wall: 'x', at: 600, into: 1, from: -11.3, to: -6.7, h: 3.6, sign: 'Chiqish · Выход' },
   { id: 'salon-exit', space: 'salon', pair: 'street-salon', kind: 'door', wall: 'x', at: 700, into: 1, from: -8.1, to: -5.9, h: 2.7, sign: 'Chiqish · Выход' },
 ];

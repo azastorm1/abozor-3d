@@ -24,6 +24,9 @@ export function createReflectionTwins(floor, scene) {
   let every = 1; // отражение считаем в каждом n-м кадре (на слабых устройствах — через кадр)
   let tick = 0;
   const saved = [];
+  let stand = null; // машина «4K»: в отражении вместо неё (hi) рисуется обычная (lo) — в полу разницы не видно, а считать вдвое меньше
+
+  let unseen = []; // группы, которых в полу не видно: двор и переулок закрыты стенами зала
 
   function twinOf(src) {
     let t = twins.get(src);
@@ -49,7 +52,7 @@ export function createReflectionTwins(floor, scene) {
   function scan() {
     meshes = [];
     scene.traverse((o) => {
-      if (o.isMesh && o !== floor) meshes.push(o);
+      if (o.isMesh && o !== floor && !o.userData.hi) meshes.push(o);
     });
     dirty = false;
     lastScan = performance.now();
@@ -71,9 +74,14 @@ export function createReflectionTwins(floor, scene) {
     // Мировые матрицы уже посчитаны основным проходом этого кадра — второй раз обходить всю сцену не нужно.
     const auto = scn.matrixWorldAutoUpdate;
     scn.matrixWorldAutoUpdate = false;
+    if (stand) { stand.hi.visible = false; stand.lo.visible = true; }
+    const hid = unseen.filter((o) => o.visible);
+    for (const o of hid) o.visible = false;
     try {
       original.call(this, renderer, scn, camera);
     } finally {
+      for (const o of hid) o.visible = true;
+      if (stand) { stand.hi.visible = true; stand.lo.visible = false; }
       scn.matrixWorldAutoUpdate = auto;
       for (let i = 0; i < meshes.length; i++) meshes[i].material = saved[i];
     }
@@ -82,6 +90,10 @@ export function createReflectionTwins(floor, scene) {
   return {
     // Вызывать, когда в сцене добавились или заменились объекты (загрузилась модель и т. п.)
     invalidate() { dirty = true; },
+    // Машина hi видна в зале, lo — только в отражении; без аргументов — всё как обычно.
+    stand(hi, lo) { stand = hi ? { hi, lo } : null; dirty = true; },
+    // Эти группы в отражение не попадают.
+    skip(list) { unseen = list; },
     // Выполнить fn(), пока у мешей root вместо материалов стоят двойники (чтобы прогреть шейдеры прохода отражения).
     withTwins(root, fn) {
       const list = [];

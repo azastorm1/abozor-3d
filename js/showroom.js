@@ -507,6 +507,8 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     podium,
     floor,
     setTime,
+    // высота пола в точке: ковёр VIP-зоны лежит на полу (box выше: толщина 2,4 см)
+    groundY: (x, z) => (Math.abs(x - vx) < (vw - 0.2) / 2 && Math.abs(z - (minZ + 6.6)) < 6.3 ? 0.024 : 0),
     skyTex, // то же небо видно в тест-драйве: вечер перекрашивает его один раз
     pavingMat,
     asphaltMat,

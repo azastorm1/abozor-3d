@@ -313,8 +313,11 @@ body.touring.inside .card { bottom: max(66px, env(safe-area-inset-bottom)); }
 .drive-buttons .muted .i-on, .drive-buttons [data-drive="sound"]:not(.muted) .i-off { display: none; }
 .drive-side { position: absolute; left: max(14px, env(safe-area-inset-left)); top: calc(max(14px, env(safe-area-inset-top)) + 50px); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .drive-map { width: 172px; height: 124px; padding: 6px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
-.drive-map .dm-road { fill: none; stroke: #c9cbd0; stroke-width: 9; stroke-linejoin: round; }
-.drive-map .dm-car { fill: var(--red); stroke: #fff; stroke-width: 3; }
+.drive-map .dm-road { fill: none; stroke: #c9cbd0; stroke-width: calc(9px * var(--u, 1)); stroke-linejoin: round; }
+.drive-map .dm-car { fill: var(--red); stroke: #fff; stroke-width: calc(3px * var(--u, 1)); }
+.drive-map .dm-house { fill: rgba(255, 255, 255, 0.16); }
+.drive-map .dm-test { fill: none; stroke: #e2b53a; stroke-width: calc(9px * var(--u, 1)); }
+.drive-ui[data-place="yard"] .to-yard, .drive-ui:not([data-place="yard"]) .to-ring { display: none; }
 .drive-lap { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; font-variant-numeric: tabular-nums; }
 .drive-lap span { font-size: 12px; color: var(--mute); }
 .drive-speed { position: absolute; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: baseline; gap: 8px; padding: 8px 18px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); }
@@ -333,6 +336,16 @@ body.touring.inside .card { bottom: max(66px, env(safe-area-inset-bottom)); }
 .pad.on { background: rgba(255, 255, 255, 0.85); color: #111; }
 .pad.gas.on { background: var(--red); color: #fff; }
 body.touch .drive-pads { display: flex; }
+/* ---------- Машина вплотную (4K) ---------- */
+.look-ui { position: fixed; inset: 0; z-index: 17; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.look-ui[hidden] { display: none; }
+.look-ui button { pointer-events: auto; }
+.look-bottom { position: absolute; left: 14px; right: 14px; bottom: max(18px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.look-views { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.look-views .pill[aria-pressed="true"] { background: var(--red); border-color: var(--red); color: #fff; }
+.look-hint { font-size: 12.5px; color: #e6e7ea; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); }
+body.looking .topbar, body.looking .tools, body.looking .card, body.looking .minimap, body.looking #labels, body.looking .hint,
+body.looking .joystick, body.looking .models-status, body.looking .tour-cap, body.looking .back-hall, body.looking .drawer { display: none !important; }
 body.driving .topbar, body.driving .tools, body.driving .card, body.driving .minimap, body.driving #labels, body.driving .hint,
 body.driving .joystick, body.driving .models-status, body.driving .tour-cap, body.driving .back-hall, body.driving .drawer { display: none !important; }
 body.driving .toast { top: 70px; }

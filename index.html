@@ -102,6 +102,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v5h5" /></svg>
           <span data-i18n="driveReset"></span>
         </button>
+        <button class="pill wordy" type="button" data-drive="place">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3" /></svg>
+          <span class="to-ring" data-i18n="driveRing"></span><span class="to-yard" data-i18n="driveYard"></span>
+        </button>
         <button class="pill icon" type="button" data-drive="time">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" /></svg>
         </button>
@@ -111,7 +115,7 @@
       </div>
     </div>
     <div class="drive-side">
-      <svg class="drive-map" aria-hidden="true"><path class="dm-road" /><circle class="dm-car" r="9" /></svg>
+      <svg class="drive-map" aria-hidden="true"><path class="dm-house" /><path class="dm-road" /><path class="dm-test" /><circle class="dm-car" r="9" /></svg>
       <div class="drive-lap"><b class="dl-now"></b><span class="dl-best"></span></div>
     </div>
     <div class="drive-speed"><b class="ds-num">0</b><span data-i18n="kmh"></span><i class="ds-gear">1</i></div>
@@ -125,6 +129,21 @@
         <button class="pad brake" type="button" data-pad="brake" data-i18n="brake"></button>
         <button class="pad gas" type="button" data-pad="gas" data-i18n="gas"></button>
       </div>
+    </div>
+  </div>
+  <!-- Машина вплотную (4K) -->
+  <div id="look-ui" class="look-ui" hidden>
+    <div class="drive-top">
+      <button class="pill accent" type="button" data-look="exit">← <span data-i18n="driveExit"></span></button>
+      <div class="drive-car look-car"></div>
+      <button class="pill icon" type="button" data-look="time">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" /></svg>
+      </button>
+    </div>
+    <div class="look-bottom">
+      <div class="look-hint" data-i18n="lookHint"></div>
+      <div class="swatches"></div>
+      <div class="look-views"></div>
     </div>
   </div>
   <div id="drive-cover" class="drive-cover"><div class="spinner"></div><span data-i18n="driveLoading"></span></div>
@@ -147,6 +166,10 @@
       <button class="chip chip-drive" type="button" data-act="drive">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2" /><path d="M3.6 10.6 10 12M20.4 10.6 14 12M12 14v6.4" /></svg>
         <span data-i18n="drive"></span>
+      </button>
+      <button class="chip" type="button" data-act="look" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21M10.5 7.8v5.4M7.8 10.5h5.4" /></svg>
+        <span></span>
       </button>
       <button class="chip" type="button" data-act="doors" aria-pressed="false" hidden></button>
       <button class="chip" type="button" data-act="engine" hidden>

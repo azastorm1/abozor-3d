@@ -2,12 +2,11 @@
 // (по одну сторону Toyota Service, по другую Toyota Salon). Где что стоит и что с чем соединено — ALLEY, ROOMS и DOORS
 // в layout.js. Переулок стоит на своём месте: с главной улицы в него входят пешком. Помещения Toyota — отдельно,
 // далеко в стороне; в них и через восточную стену зала проходят через затемнение (main.js).
-// Пока это заготовки: вид улицы, обстановку и машины нужно переделать по фотографиям настоящего места.
+// Сам переулок, двор и задний проезд — в yard.js (по видео настоящего места). Помещения Toyota — заготовки: внутри съёмки не было.
 import * as THREE from 'three';
 import * as T from './textures.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ALLEY, DOORS, MAIN_DOOR, ROAD, ROOMS } from './layout.js';
-import { boxGeo, groundGeo } from './outdoor.js';
+import { ALLEY, DOORS, MAIN_DOOR, ROOMS } from './layout.js';
+import { buildYard } from './yard.js';
 
 const std = (color, roughness = 0.8, metalness = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
 const TOYOTA_RED = 0xc8102e;
@@ -93,7 +92,7 @@ const glimpse = {
   }),
 };
 
-export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat }) {
+export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, mobile }) {
   const colliders = [];
   const hotspots = [];
   const picks = [];
@@ -168,13 +167,14 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat })
     const d = { space, kind, x: alongX ? at : mid, z: alongX ? mid : at, open: 0, reach: kind === 'gate' ? 6.5 : 4, lamp: null };
     if (kind === 'gate') {
       // секционные электрические ворота: полотно уезжает вверх, под перемычку
+      const tone = def.dark ? ['#2f323a', '#454954', '#16181c'] : ['#b9bdc3', '#e4e7ea', '#6b7076'];
       const slats = canvasTexture(64, 128, (c, cw, ch) => {
-        c.fillStyle = '#b9bdc3';
+        c.fillStyle = tone[0];
         c.fillRect(0, 0, cw, ch);
         for (let y = 0; y < ch; y += 32) {
-          c.fillStyle = '#e4e7ea';
+          c.fillStyle = tone[1];
           c.fillRect(0, y + 2, cw, 9);
-          c.fillStyle = '#6b7076';
+          c.fillStyle = tone[2];
           c.fillRect(0, y + 28, cw, 4);
         }
       });
@@ -190,6 +190,11 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat })
         panel.position.y = h - (h * s) / 2;
         slats.repeat.y = rows * s;
       };
+      if (def.dark) { // светящиеся окошки в полотне: едут вверх вместе с ним
+        const eye = new THREE.MeshBasicMaterial({ color: 0xdfe6f2, toneMapped: false });
+        evening.push((k) => eye.color.setScalar(0.75 + 0.9 * k));
+        for (const e of [-0.62, 0.62]) plane(0.42, 0.3, eye, e, -0.1, 0.012, panel);
+      }
       // пульт с двумя кнопками и проблесковая лампа
       box(0.24, 0.36, 0.08, headMat, w / 2 + 0.5, 1.35, 0.06, g);
       for (const [y, c] of [[1.43, 0x2fbf5b], [1.27, 0xd33a3a]]) {
@@ -235,144 +240,8 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat })
     { type: 'portal', space: 'street', door: 'alley', name: 'Toyota Service · Toyota Salon', maxD: 60, pos: new THREE.Vector3((ALLEY.x0 + ALLEY.gapX) / 2, 3.1, 0.2) },
   );
 
-  // ---------- Переулок за восточным углом Abozor: слева его стена, прямо Toyota Service, справа Toyota Salon ----------
-  // С улицы сюда ведёт проезд между Abozor и Toyota Salon; всё стоит на настоящих местах, затемнения нет.
-  {
-    const g = groups.street;
-    const { x0, gapX, x1, z0: zs, z1: zn } = ALLEY;
-    const L = x1 - x0, cx = (x0 + x1) / 2, cz = (zs + zn) / 2;
-    const merged = (geos, m) => {
-      const o = new THREE.Mesh(mergeGeometries(geos), m);
-      g.add(o);
-      return o;
-    };
-
-    // земля: асфальт проезда и переулка, тротуары с бордюром по краям, прерывистая разметка
-    const [d0, d1] = [x0 + 1.5, gapX - 1.5], r0 = cz - 2.5, r1 = cz + 2.5; // края асфальта
-    merged([groundGeo(x0, r0, x1, r1, 0, 4), groundGeo(d0, r1, d1, ROAD.parking, -0.005, 4)], asphaltMat);
-    const top = 0.08;
-    merged([
-      groundGeo(x0, zs, x1, r0, top), // вдоль Toyota Service
-      groundGeo(x0, r1, d0, 0.1, top), // вдоль стены Abozor
-      groundGeo(d1, r1, gapX, 0.1, top), // вдоль торца Toyota Salon
-      groundGeo(gapX, r1, x1, zn, top),
-    ], pavingMat);
-    const kerb = std(0xb9b6b0, 0.8);
-    merged([
-      boxGeo(L, 0.16, 0.14, cx, 0.02, r0 - 0.07),
-      boxGeo(x1 - d1, 0.16, 0.14, (d1 + x1) / 2, 0.02, r1 + 0.07),
-      boxGeo(d0 - x0, 0.16, 0.14, (x0 + d0) / 2, 0.02, r1 + 0.07),
-      ...[d0 - 0.07, d1 + 0.07].map((x) => boxGeo(0.14, 0.16, 0.1 - r1, x, 0.02, (0.1 + r1) / 2)),
-      ...[[x0, d0], [d1, gapX]].map(([a, b]) => boxGeo(b - a, 0.16, 0.14, (a + b) / 2, 0.02, 0.1)),
-    ], kerb);
-    const paint = new THREE.MeshBasicMaterial({ color: 0xd9d9d6 });
-    const dashes = [];
-    for (let x = gapX + 0.6; x < x1 - 1.5; x += 3.2) dashes.push(groundGeo(x, cz - 0.07, x + 1.6, cz + 0.07, 0.012));
-    merged(dashes, paint);
-
-    // восточная стена Abozor (сама стена — в showroom.js): светлый пояс заворачивает с фасада, над воротами — вывеска
-    box(0.1, 0.9, 28.5, std(0xb9b6b0, 0.75), x0 + 0.05, 6.45, -14.0, g);
-    const word = T.wordmarkTexture({ size: 220, text: '#f2f2f0' });
-    plane(1.05 * word.aspect, 1.05, new THREE.MeshBasicMaterial({ map: word.texture, transparent: true }), x0 + 0.05, 7.95, -12.9, g, 0, Math.PI / 2);
-
-    // северная сторона: Toyota Service — серые панели, высокие окна, красная полоса, столбики у ворот
-    box(L - 0.04, 6.6, 10, std(0x9a9ea4, 0.85), cx + 0.02, 3.3, zs - 5, g);
-    const seams = [];
-    for (let x = x0 + 3; x < x1 - 1; x += 3) if (x < x0 + 10.5 || x > x0 + 16) seams.push(boxGeo(0.03, 6.2, 0.02, x, 3.1, zs + 0.01));
-    seams.push(boxGeo(L, 0.03, 0.02, cx, 4.35, zs + 0.01), boxGeo(L, 0.35, 0.05, cx, 0.17, zs + 0.03));
-    merged(seams, std(0x6f7379, 0.8));
-    const win = std(0x1d2a33, 0.08, 0.8, { envMap: skyEnv });
-    const wins = [3.6, 7.2, 20, 23.6, 27.2, 30.8];
-    merged(wins.map((x) => boxGeo(2.6, 1.2, 0.04, x0 + x, 3.0, zs + 0.04)), frameMat);
-    merged(wins.map((x) => new THREE.PlaneGeometry(2.45, 1.05).translate(x0 + x, 3.0, zs + 0.09)), win);
-    const red = std(TOYOTA_RED, 0.5);
-    box(L, 0.2, 0.08, red, cx, 6.4, zs + 0.03, g);
-    plane(7, 7 * (160 / 1024), textSign('Toyota Service', 7), x0 + 13.2, 5.5, zs + 0.05, g);
-    const hazard = std(0xe0a526, 0.6);
-    for (const x of [10.55, 15.85]) {
-      box(0.2, 1.1, 0.2, hazard, x0 + x, 0.62, zs + 0.3, g);
-      solid(x0 + x, zs + 0.3, 0.12, 0.12, 1.2);
-    }
-    // напротив проезда — указатель для тех, кто заходит с улицы: ворота сервиса правее
-    plane(3.4, 3.4 * (160 / 1024), textSign('Service  →', 3.4, { bg: '#c8102e', color: '#ffffff', size: 84 }), x0 + 3.6, 4.95, zs + 0.05, g);
-
-    // южная сторона: Toyota Salon — стеклянный павильон: витрины в переулок, в проезд и на главную улицу
-    const gx = x1 - 3, D = -zn, wall = 0.02; // gx — где кончается стекло и начинается глухая часть
-    const room = std(0xe4e2de, 0.9, 0, { emissive: 0xfff6ea, emissiveIntensity: 0 });
-    const floor = std(0xc9c6c0, 0.25, 0.1, { emissive: 0xfff6ea, emissiveIntensity: 0 });
-    evening.push((k) => { room.emissiveIntensity = 0.45 * k; floor.emissiveIntensity = 0.25 * k; });
-    merged([groundGeo(gapX, zn, gx, 0, top + 0.02)], floor);
-    plane(gx - gapX, D, room, (gapX + gx) / 2, 4.24, zn / 2, g, Math.PI / 2);
-    plane(D, 4.3, room, gx - wall, 2.15, zn / 2, g, 0, -Math.PI / 2);
-    plane(D, 0.25, red, gx - wall - 0.02, 3.3, zn / 2, g, 0, -Math.PI / 2);
-    const leds = [];
-    for (const z of [-6.2, -3.95, -1.7]) leds.push(boxGeo(gx - gapX - 3, 0.03, 0.1, (gapX + gx) / 2, 4.21, z));
-    merged(leds, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
-    car(g, 'camry', '#7a1f24', 4.63, 1.78, x0 + 10.3, -3.5, 1.95, { block: false, y: top + 0.02 });
-    car(g, 'camry', '#f2f2f0', 4.89, 1.84, x0 + 20.2, -3.9, -1.95, { block: false, y: top + 0.02 });
-    car(g, 'bz4x', '#9fa3a8', 4.69, 1.86, x0 + 27.4, -4.1, -1.2, { block: false, y: top + 0.02 });
-    const pane = std(0x9fb4c2, 0.05, 0.7, { transparent: true, opacity: 0.16, depthWrite: false, envMap: skyEnv, side: THREE.DoubleSide, forceSinglePass: true });
-    plane(gx - gapX, 4.3, pane, (gapX + gx) / 2, 2.15, zn, g, 0, Math.PI);
-    plane(gx - gapX, 4.3, pane, (gapX + gx) / 2, 2.15, 0, g);
-    plane(D, 4.3, pane, gapX, 2.15, zn / 2, g, 0, -Math.PI / 2);
-    const bars = [];
-    for (let x = gapX; x <= gx + 0.01; x += (gx - gapX) / 9) {
-      if (!(x > x0 + 11.4 && x < x0 + 15.0)) bars.push(boxGeo(0.08, 4.3, 0.12, x, 2.15, zn)); // здесь дверь
-      bars.push(boxGeo(0.08, 4.3, 0.12, x, 2.15, 0));
-    }
-    for (const z of [zn / 3, (zn * 2) / 3]) bars.push(boxGeo(0.12, 4.3, 0.08, gapX, 2.15, z));
-    for (const z of [zn, 0]) bars.push(boxGeo(gx - gapX, 0.16, 0.13, (gapX + gx) / 2, 0.12, z));
-    bars.push(boxGeo(0.13, 0.16, D, gapX, 0.12, zn / 2));
-    merged(bars, frameMat);
-    const white = std(0xecebe7, 0.6);
-    merged([
-      boxGeo(3, 4.4, D, gx + 1.5, 2.2, zn / 2), // глухая часть
-      boxGeo(x1 - gapX + 0.3, 1.3, D + 0.3, (gapX + x1) / 2, 5.05, zn / 2), // фриз и крыша
-    ], white);
-    box(x1 - gapX + 0.34, 0.14, D + 0.34, red, (gapX + x1) / 2, 4.33, zn / 2, g);
-    const sign = textSign('Toyota Salon', 6.4), sh = 160 / 1024;
-    plane(6.4, 6.4 * sh, sign, x0 + 13.2, 5.05, zn - 0.18, g, 0, Math.PI);
-    plane(6.4, 6.4 * sh, sign, x0 + 13.2, 5.05, 0.18, g);
-    plane(5.6, 5.6 * sh, sign, gapX - 0.18, 5.05, zn / 2, g, 0, -Math.PI / 2);
-
-    // дальний конец переулка: забор, за ним дома; дома есть и за Toyota Service
-    box(0.25, 2.2, zn - zs, std(0x6b6e73, 0.85), x1 + 0.12, 1.1, cz, g);
-    const city = [
-      [x1 + 17, cz - 3, 14, 18, 16, 3, '#c2b59f'],
-      [x1 + 12, zs - 26, 16, 24, 14, 2, '#d8d2c6'],
-      [x0 + 12, zs - 26, 18, 16, 12, 1, '#cbbfa9'],
-      [x0 + 32, zs - 30, 14, 22, 12, 6, '#cfc6b6'],
-    ];
-    for (const [x, z, w, h, d, seed, base] of city) {
-      const map = T.windowsTexture(seed, { base });
-      const lit = T.litWindowsTexture(seed);
-      map.repeat.set(w / 24, h / 48);
-      lit.repeat.set(w / 24, h / 48);
-      const m = std(0xffffff, 0.9, 0, { map, emissive: 0xffffff, emissiveMap: lit, emissiveIntensity: 0 });
-      evening.push((k) => { m.emissiveIntensity = 1.5 * k * k; });
-      box(w, h, d, m, x, h / 2, z, g);
-    }
-
-    // фонари: вечером горят
-    const head = new THREE.MeshBasicMaterial({ color: 0x9aa0a6, toneMapped: false });
-    const halo = new THREE.SpriteMaterial({ map: T.glowTexture(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
-    const day = new THREE.Color(0x9aa0a6), eve = new THREE.Color(2.6, 2.1, 1.5);
-    evening.push((k) => { head.color.lerpColors(day, eve, k); halo.opacity = 0.85 * k; });
-    const poles = [], heads = [];
-    for (const [x, z, s] of [[19, zs + 1.7, 1], [30, zs + 1.7, 1], [20.5, zn - 1.7, -1], [31.5, zn - 1.7, -1]]) {
-      poles.push(boxGeo(0.1, 4.6, 0.1, x0 + x, 2.3, z), boxGeo(0.08, 0.08, 0.7, x0 + x, 4.6, z + s * 0.35));
-      heads.push(boxGeo(0.3, 0.08, 0.5, x0 + x, 4.54, z + s * 0.75));
-      const glow = new THREE.Sprite(halo);
-      glow.position.set(x0 + x, 4.5, z + s * 0.75);
-      glow.scale.set(2.2, 2.2, 1);
-      g.add(glow);
-      solid(x0 + x, z, 0.08, 0.08, 4.6);
-    }
-    merged(poles, frameMat);
-    merged(heads, head);
-    // припаркованная машина у дальнего конца
-    car(g, 'camry', '#1b1d21', 4.89, 1.84, x0 + 29, r0 + 1.1, Math.PI / 2, { sky: true });
-  }
+  // ---------- Переулок, двор и задний проезд ----------
+  const yard = buildYard({ group: groups.street, car, box, plane, solid, textSign, buildCar, skyEnv, asphaltMat, pavingMat, frameMat, evening, mobile });
 
   // ---------- Помещения ----------
   const ledMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
@@ -457,10 +326,12 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat })
       for (const [id, g] of Object.entries(groups)) g.visible = id === space || (id === 'hall' && space === 'street');
     },
     street: groups.street,
+    yard,
     setTime(k) {
       for (const f of evening) f(k);
     },
     update(dt, time, cam, space) {
+      if (space === 'street') yard.update(cam);
       for (const d of doors) {
         if (d.space !== space) continue;
         const target = Math.hypot(cam.x - d.x, cam.z - d.z) < d.reach ? 1 : 0;

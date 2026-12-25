@@ -46,6 +46,15 @@ export function createDayNight({ renderer, scene, hemi, sun, showroom, interiorD
   return {
     get night() { return target === 1; },
     get k() { return k; },
+    get moving() { return k !== target; },
+    // Какие карты отражений сейчас стоят в сцене: вечерние (true) или дневные.
+    get shown() { return envNight; },
+    // Выполнить fn при полностью наступившем дне или вечере (съёмка отражений посреди перехода) и вернуть как было.
+    peek(night, fn) {
+      const was = k, to = night ? 1 : 0;
+      if (was !== to) { k = to; apply(); }
+      try { return fn(); } finally { if (was !== to) { k = was; apply(); } }
+    },
     set(night, instant = false) {
       target = night ? 1 : 0;
       if (instant) { k = target; apply(); }
