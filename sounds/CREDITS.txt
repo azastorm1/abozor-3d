@@ -12,6 +12,20 @@ drive/*.mp3 — петли для тест-драйва (одна запись �
   v1–v3 — Janosch-JR (484191) · ha1–ha4 — valeriocn (869327)
   la1–la3 — cheesepuff, «Lambo idle and rev» — https://freesound.org/s/112075/
   ca1, ca2 — NHumphrey, «Car Engine Start, Idle, and Revving» — https://freesound.org/s/200973/
+drive/g_*.mp3 — непрерывные записи моторов: их проигрывает js/engine-worklet.js (частоты по времени — drive/pitch.json):
+  g_r4 — ladako (555319) · g_i6 — dudebrobrodude (466715) · g_ca — NHumphrey (200973) · g_la — cheesepuff (112075) · g_v12 — Janosch-JR (484191) · g_ha — valeriocn (869327)
+  g_al — marksayer, «Alfa Romeo Brera accelerating away» — https://freesound.org/s/535944/
+  g_ac — SubwaySandwitch420, «Car Acceleration.» — https://freesound.org/s/540179/
+  g_ma — myeclecticself, «Car Engine: Maserati GranTurismo Switch to Sport Mode and Launch» — https://freesound.org/s/585215/
+  g_cap — romanholtwick, «Chevrolet Caprice (motor at different speeds & driving away)» — https://freesound.org/s/391671/
+  g_v8 — FFKoenigsegg20012017, «Audi V8 Acceleration Sound» — https://freesound.org/s/339703/
+  skid (визг шин) — audible-edge, «Chrysler LHS tire squeal 04» — https://freesound.org/s/71739/
+  burn (бёрнаут) — audible-edge, «Nissan Maxima burnout» — https://freesound.org/s/71740/
+  chirp (срыв с ручника) — audible-edge, «AE0090 Volvo 740 GLE handbrake turn 01» — https://freesound.org/s/76804/
+  rain (дождь) — TRP, «181004 Rain, constant heavy wash street bright splatters TORONTO» — https://freesound.org/s/572701/
+  splash (капли) — conleec, «AMB_M_City_Rain_Heavy» — https://freesound.org/s/171981/
+  roof (дождь по крыше из салона) — Nox_Sound, «Ambiance_Rain_Inside_Car_Close_Roof_Loop_Stereo» — https://freesound.org/s/535870/
+  thunder (гром) — Duasun, «Rain with thunder» — https://freesound.org/s/468023/
 steps.mp3         — PandaKub, «Walking on Tile with Shoes» — https://freesound.org/s/256904/
 
 Это записи моторов похожего типа, а не именно тех машин, что стоят в зале: на странице карточки звук подстроен по высоте и громкости.

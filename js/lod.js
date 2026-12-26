@@ -1,16 +1,26 @@
 // Два вида каждой машины. Вдалеке, в отражении пола и сразу после открытия сайта рисуется лёгкая копия (models/far.glb: три детали,
 // около 26 тысяч граней, без картинок — цвета и блеск в вершинах; делает её tools/far-build.mjs). Полная модель загружается, когда
 // посетитель подходит, и встаёт на место лёгкой. С открытой карточкой машина всегда полная.
+// На компьютере с нормальной видеокартой полная модель — сразу «4K» (облегчённая, models/4k/mid), и стоят такими все машины зала.
 import * as THREE from 'three';
 import { loadFar, loadGLB, loadManifest, buildFarCar, buildModelCar } from './models.js';
-import { setCarColor, setupTwoTone } from './cars.js';
+import { setCarColor, setupTwoTone, tonePlanes } from './cars.js';
+import { loadMid4k, loadMidIndex, setEnv4k, setPaint4k, setStrip4k } from './car4k.js';
 
-// o: { renderer, scene, primer, reflection, mobile, lo, groundY(x, z), sky() — карта неба сейчас, level() — ступень плавности, free() — можно ли сейчас готовить модели, ready(car) }
-export function createLod({ renderer, scene, primer, reflection, mobile, lo, groundY, sky, level, free, ready }) {
+// o: { renderer, scene, primer, reflection, mobile, lo, groundY(x, z), sky() — карта неба сейчас, level() — ступень плавности, free() — можно ли сейчас готовить модели, ready(car),
+//      hd: { on, env() → карта отражений зала (обещание) } — ставить машины «4K» }
+export function createLod({ renderer, scene, primer, reflection, mobile, lo, groundY, sky, level, free, ready, hd = null }) {
   const NEAR = mobile ? 6.5 : 12, LOAD = NEAR + (mobile ? 1.5 : 5);
   const cars = []; // { root, spec, id, sky, obj, far, near, failed }
   const at = new THREE.Vector3();
   let files = null, busy = false, own = null, forced = null, warmed = false;
+
+  let mids; // какие машины есть в «4K»; пока список не пришёл — undefined
+  if (hd) loadMidIndex().then((x) => (mids = x));
+  const mid = (c) => !!hd?.on && !!mids?.has(c.id) && !c.plain;
+  // Докуда видны «4K» (по ступеням плавности) и докуда — их мелкие детали: значки, строчки, кнопки салона издали меньше точки на экране.
+  const rings = [27, 21, 15, 10, 7], close = [7, 6, 5, 4.5, 4];
+  const BIG = new Set(['paint', 'paint2', 'gloss', 'glass', 'glassfront', 'glassrear', 'roofglass', 'headglass', 'tailglass', 'signalglass', 'lens', 'chrome', 'darkchrome', 'satin', 'alu', 'rim', 'rimlip', 'tyre', 'tread', 'whitewall', 'rotor', 'caliper', 'drl', 'lampW', 'lampred', 'lampR', 'lampO', 'lampblack', 'lampclear', 'tail', 'tail1', 'reflector', 'plate', 'honey', 'honeymetal', 'radmesh', 'mesh', 'mirror', 'rubber', 'plast', 'plastin', 'leather', 'fabric', 'headliner', 'quilt', 'under', 'emblem', 'exhaust']);
 
   loadManifest().then((list) => (files = new Map(list.map((m) => [m.id, lo && m.lo ? m.lo : m.file]))));
 
@@ -44,7 +54,56 @@ export function createLod({ renderer, scene, primer, reflection, mobile, lo, gro
     if (c.near) c.near.group.raycast = () => false;
   }
 
+  // Машина «4K» для зала: двери (где они открываются) ведёт такой же переключатель, как у обычной модели
+  const jobs = new Set(), known = new Set(); // что грузится сейчас; какие машины видеокарта уже видела
+  const kindOf = (c) => `${c.id} ${!!c.sky} ${!!c.spec.twoTone}`;
+  async function loadMid(c) {
+    const kind = kindOf(c), first = !known.has(kind);
+    jobs.add(c.id);
+    c.loading = true;
+    try {
+      const env = c.sky ? sky() : await hd.env();
+      const car = await loadMid4k(c.id, { L: c.spec.L, tone: c.spec.twoTone && tonePlanes(c.spec), envMap: env, renderer, color: colorOf(c), step: primer.step, big: BIG, share: c.sky ? 'street' : 'hall' });
+      let open = 0, angle = 0;
+      const motion = car.setDoors ? { get angle() { return angle; }, doors: 4, wheels: 0, drive() {}, display(dt, to) {
+        if (open === to) return false;
+        open += Math.sign(to - open) * Math.min(Math.abs(to - open), dt * 1.4);
+        car.setDoors((angle = open * open * (3 - 2 * open) * 0.94));
+        return true;
+      } } : undefined;
+      const near = { group: car.group, paints: [], lowers: [], motion, car, fine: true };
+      if (c.sky) car.group.traverse((o) => { if (o.isMesh && o.name !== 'shadow') o.receiveShadow = true; });
+      if (first) await primer.compile(car.group); // у второй такой же машины всё уже готово
+      if (motion && first) await primer.step(() => reflection.withTwins(car.group, () => reflection.compile(car.group)));
+      if (first) await primer.prime(car.group);
+      known.add(kind);
+      car.fine(true); // после подготовки видно всё сразу
+      sleepy(car.group);
+      await primer.step(() => {
+        if (c.sky) { setEnv4k(car, sky(), 1); setStrip4k(car, 0.12); } else hd.fresh(car);
+        car.group.traverse((o) => { if (o !== car.group) o.matrixAutoUpdate = false; });
+        for (const old of [...c.root.children]) if (old !== c.far?.group && !old.userData.k4) { c.root.remove(old); old.traverse((n) => n.geometry?.dispose()); }
+        car.group.userData.k4 = true;
+        if (c.far) car.group.raycast = () => false; // нажатие ищем по лёгкой копии
+        c.near = near;
+        near.group.visible = !c.far;
+        join(c, near);
+        setPaint4k(car, colorOf(c));
+        c.root.motion = motion;
+        c.root.userData.normal = near.group;
+        c.obj.ready = true;
+        ready(c);
+      });
+    } catch (e) {
+      c.plain = true; // не вышло — будет обычная модель
+      console.warn('4K-машина не загрузилась:', c.id, e);
+    }
+    jobs.delete(c.id);
+    c.loading = false;
+  }
+
   async function load(c) {
+    if (mid(c)) return loadMid(c);
     busy = true;
     try {
       const src = await loadGLB(files.get(c.id));
@@ -78,7 +137,7 @@ export function createLod({ renderer, scene, primer, reflection, mobile, lo, gro
   // Полные модели остальных машин заранее кладём в кэш браузера: когда посетитель подойдёт, ждать не придётся
   async function warmCache() {
     warmed = true;
-    if (mobile || navigator.connection?.saveData) return;
+    if (mobile || hd?.on || navigator.connection?.saveData) return;
     for (const id of new Set(cars.map((c) => c.id))) {
       if (cars.some((c) => c.id === id && c.near)) continue;
       while (busy || !free()) await new Promise((r) => setTimeout(r, 500));
@@ -120,6 +179,11 @@ export function createLod({ renderer, scene, primer, reflection, mobile, lo, gro
     // Поставить лёгкие копии немедленно, если файл уже пришёл (на заставке)
     place(pack) { for (const c of cars) addFar(c, pack); },
     pairs: swap,
+    // Машины «4K» зала: новая карта отражений, её яркость, цвет одной машины
+    env(texture, k = 1) { for (const c of cars) if (c.near?.car && !c.sky) setEnv4k(c.near.car, texture, 1.1 * k); },
+    color(root) { const c = cars.find((x) => x.root === root); if (c?.near?.car) setPaint4k(c.near.car, colorOf(c)); },
+    // Сколько машин уже «4K» и сколько их будет
+    get hd() { const list = cars.filter(mid); return [list.filter((c) => c.near?.car).length, list.length]; },
     // Эту машину отражать как есть (осмотр вплотную); null — как обычно
     own(root) { own = root; },
     // Подождать, пока все машины рядом с eye станут полными (не дольше ms)
@@ -135,21 +199,38 @@ export function createLod({ renderer, scene, primer, reflection, mobile, lo, gro
       for (const c of cars) {
         c.root.getWorldPosition(at);
         const d = Math.hypot(at.x - eye.x, at.y - eye.y, at.z - eye.z), must = c.root === open || !!c.root.motion?.angle;
+        const near = c.near ? !!c.near.car : mid(c), R = near ? rings[level()] * (mobile ? 0.4 : 1) : NEAR * k;
         if (c.near) {
-          const on = !c.root.userData.hi && (!c.far || must || d < NEAR * k * (c.near.group.visible ? 1.12 : 1));
+          const on = !c.root.userData.hi && (!c.far || must || d < R * (c.near.group.visible ? 1.12 : 1));
           c.near.group.visible = on;
           if (c.far) c.far.group.visible = !on && !c.root.userData.hi;
-        } else if (!c.failed && files?.has(c.id) && seen(c.root)) {
+          if (on && c.near.car) {
+            const fine = must || d < close[level()] * (mobile ? 0.6 : 1) * (c.near.fine ? 1.15 : 1);
+            if (fine !== c.near.fine) { c.near.fine = fine; c.near.car.fine(fine); }
+          }
+        // машины зала готовим заранее все: к какой ни подойди — она уже «4K»
+        } else if (!c.failed && !c.loading && !(near && jobs.has(c.id)) && files?.has(c.id) && seen(c.root)) {
           const s = must ? -1 : d;
-          if (s < LOAD * k * reach && s < score) { best = c; score = s; }
+          if (s < (near ? (c.sky || mobile ? R : Math.max(R, 60)) : LOAD * k * reach) && s < score) { best = c; score = s; }
         }
       }
-      if (busy || !files || !free()) return;
+      if (busy || !files || !free() || (hd?.on && mids === undefined)) return;
+      if (jobs.size && (jobs.size >= 3 || (best && !mid(best)))) return;
       if (best) load(best);
       else if (!warmed) warmCache();
     },
-    get pending() { return busy; },
+    get pending() { return busy || jobs.size > 0; },
     get cars() { return cars; },
+  };
+}
+
+// Спрятанная машина не пересчитывает положение своих деталей: их несколько тысяч на весь зал
+function sleepy(group) {
+  let late = false;
+  group.updateMatrixWorld = function (force) {
+    if (!this.visible) { late ||= !!force; return; }
+    THREE.Object3D.prototype.updateMatrixWorld.call(this, force || late);
+    late = false;
   };
 }
 

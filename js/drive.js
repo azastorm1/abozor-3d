@@ -4,10 +4,14 @@
 import * as THREE from 'three';
 import * as T from './textures.js';
 import * as C from './drive-core.js';
-import { fieldFromScene } from './drive-solid.js';
+import { fieldFromScene, makeField, touchAll } from './drive-solid.js';
 import { dressCar } from './drive-cabin.js';
 import { buildStrobes } from './drive-strobe.js';
-import { ALLEY, BUMPS, DOORS, EDGE, HALL, MAIN_DOOR, RAISED, ROUTE, STONE, STONES, TOYOTA } from './layout.js';
+import { createKit } from './drive-kit.js';
+import { createDriveFx } from './drive-fx.js';
+import { createLamps } from './lamps4k.js';
+import { setEnv4k, setStrip4k } from './car4k.js';
+import { ALLEY, BUMPS, DOORS, EDGE, FURNITURE, HALL, MAIN_DOOR, RAISED, ROUTE, SERVICE, STONE, STONES, TOYOTA } from './layout.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -339,14 +343,22 @@ function buildWorld(scene, track, skyTex) {
 // ---------- Тест-драйв ----------
 
 // yard: { scene, cars(), prepare(camera) } — сцена сайта, стоящие машины { root, spec } и отбор видимого под нашу камеру
-export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
+export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather, mobile = false, needSound }) {
   const $ = (s) => ui.querySelector(s);
   const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1500);
   const places = {
     ring() { const scene = new THREE.Scene(), track = C.makeTrack(); return { scene, track, world: buildWorld(scene, track, skyTex) }; },
     yard: () => ({ scene: yard.scene, track: C.makeRoute(ROUTE, { field: yardField(), bumps: BUMPS, stones: STONES, stone: STONE, raised: RAISED }), world: null }),
   };
-  // Препятствия двора — видимые сетки улицы (drive-solid.js), стоящие машины и закрытые двери.
+  // Зал: стены берём из плана улицы, а мебель, колонны и оставшиеся машины — прямоугольниками. Свой план на каждую поездку:
+  // часть машин на это время убрана с дороги (js/hall-exit.js).
+  let hallField = null;
+  function hallPlan() {
+    hallField = makeField([HALL.minX - 0.6, HALL.minZ - 0.6, HALL.maxX + 0.6, 1.2]);
+    yard.inHall().forEach(hallField.solid);
+    hallField.measure();
+  }
+  // Препятствия двора — видимые сетки улицы (drive-solid.js), стоящие машины и закрытые двери. Главная дверь и ворота сервиса открываются сами.
   function yardField() {
     const list = yard.cars();
     yard.scene.updateMatrixWorld(true);
@@ -354,15 +366,20 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
       const e = root.matrixWorld.elements;
       return { type: 'box', x: e[12], z: e[14], hx: spec.L / 2, hz: spec.W / 2, rot: Math.atan2(-e[2], e[0]) };
     });
-    const lines = DOORS.filter((d) => d.space === 'street').map((d) => [d.at, d.from, d.at, d.to]);
-    lines.push([MAIN_DOOR.x - MAIN_DOOR.half, MAIN_DOOR.z, MAIN_DOOR.x + MAIN_DOOR.half, MAIN_DOOR.z]);
-    return fieldFromScene(yard.scene, { bounds: [-125, -64, 155, 64], skip: [carRoot, ...list.map((c) => c.root)], solids, lines, hall: [HALL.minX + 0.1, HALL.minZ + 0.1, HALL.maxX - 0.1, HALL.maxZ - 0.9] });
+    const lines = DOORS.filter((d) => d.space === 'street' && !d.real).map((d) => [d.at, d.from, d.at, d.to]);
+    return fieldFromScene(yard.scene, { bounds: [-125, -64, 155, 64], skip: [carRoot, ...list.map((c) => c.root), ...yard.opens], solids, lines, hall: [HALL.minX + 0.1, HALL.minZ + 0.1, HALL.maxX - 0.1, HALL.maxZ - 0.9] });
   }
   const built = {};
   let place = 'yard', scene = null, track = null, world = null;
   function go(name) {
     place = name;
+    const seen = built[name];
     ({ scene, track, world } = built[name] ??= places[name]());
+    if (name === 'yard') {
+      if (!seen) track.outside = track.touch;
+      hallPlan();
+      track.touch = touchAll({ x0: -1e4, z0: -1e4, w: 1e5, h: 1e5, cell: 1, touch: track.outside }, hallField);
+    }
     scene.add(carRoot);
     weather?.follow(scene, world?.lights ?? null);
     drawMap();
@@ -409,6 +426,9 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
 
   let car = null, params = null, spec = null, model = null, motor = null;
   const VIEWS = ['near', 'cabin', 'hood', 'far'];
+  const kit = createKit({ ui, t, siren: async () => sound.siren?.() ?? ((await needSound?.()) ? sound.siren() : null), strobes: () => strobes, flash: (on) => setStrobes(on), lit: () => blue });
+  const fx = createDriveFx({ mobile });
+  let lamps = null, beams = null, lit = false; // фары: beams — true | false — выбрал водитель, null — сами вечером
   let cabin = null, strobes = null, blue = false; // тонировка и салон, мигалки (включённые остаются и на следующей машине)
   // Вышли посреди загрузки — видеокарта ещё собирает эти шейдеры: освобождаем с запасом
   const later = (fn) => setTimeout(fn, 6000);
@@ -420,9 +440,10 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
 
   // ----- управление -----
   const keys = new Set();
-  const pads = { left: new Set(), right: new Set(), gas: new Set(), brake: new Set() };
+  const pads = { left: new Set(), right: new Set(), gas: new Set(), brake: new Set(), hand: new Set() };
   const clearInput = () => {
     keys.clear();
+    kit.release();
     for (const [name, set] of Object.entries(pads)) { set.clear(); $(`[data-pad="${name}"]`).classList.remove('on'); }
   };
   const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
@@ -432,10 +453,13 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
     else if (e.code === 'KeyC' && !e.repeat) cycleView();
     else if (e.code === 'KeyR' && !e.repeat) reset();
     else if (e.code === 'KeyB' && !e.repeat) setStrobes(!blue);
+    else if (e.code === 'KeyL' && !e.repeat) setBeams(!lit);
+    else if (!e.ctrlKey && !e.metaKey && !e.altKey) kit.key(e.code, true, e.repeat);
   });
   addEventListener('keyup', (e) => {
     if (running && e.code === 'Space') e.preventDefault(); // чтобы пробел не «нажал» кнопку на экране
     keys.delete(e.code);
+    if (running) kit.key(e.code, false, false);
   });
   addEventListener('blur', clearInput);
   document.addEventListener('visibilitychange', clearInput);
@@ -458,7 +482,7 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
     return {
       throttle: k('KeyW', 'ArrowUp') || pads.gas.size ? 1 : 0,
       brake: k('KeyS', 'ArrowDown') || pads.brake.size ? 1 : 0,
-      hand: k('Space') ? 1 : 0,
+      hand: k('Space') || pads.hand.size ? 1 : 0,
       steer: (k('KeyA', 'ArrowLeft') || pads.left.size ? 1 : 0) - (k('KeyD', 'ArrowRight') || pads.right.size ? 1 : 0),
     };
   }
@@ -473,6 +497,19 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
     blue = on;
     strobes?.set(on);
     $('[data-drive="strobe"]').setAttribute('aria-pressed', String(on));
+    kit.paint();
+  }
+  // Фары. Пока водитель сам не нажал, включаются вечером
+  function setBeams(on) { beams = on; shine(); }
+  function shine(brake = false) {
+    lit = beams ?? lastK > 0.45;
+    lamps?.set(lit, Math.max(0, lastK), brake);
+    headlight.material.opacity = lit ? 0.14 + 0.66 * Math.max(0, lastK) : 0;
+    headlight.visible = lit;
+    const b = $('[data-drive="lights"]');
+    if (b.getAttribute('aria-pressed') !== String(lit)) b.setAttribute('aria-pressed', String(lit));
+    const text = `${t(lit ? 'lampsOff' : 'lampsOn')} (L)`;
+    if (b.title !== text) { b.title = text; b.setAttribute('aria-label', text); }
   }
 
   // ----- осмотр на 360°: тянем мышью или пальцем, колесо или щипок — ближе и дальше -----
@@ -512,10 +549,32 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
     orbit.yaw *= k; orbit.pitch *= k;
   }
 
+  // Начали в зале: где стояла машина и выехала ли она уже на улицу
+  let origin = null, left = false, inside = null;
+  let roof = null, lastNow = null; // roof — примерка: «как будто под крышей» или «как будто на улице»
+  const within = (x, z, m = 0) => x > HALL.minX + m && x < HALL.maxX - m && z > HALL.minZ + m && z < HALL.maxZ - m;
+  const indoors = () => place === 'yard' && within(car.x, car.z, -0.2);
+  const inService = () => place === 'yard' && car.x > SERVICE.minX + 1.2 && car.x < SERVICE.maxX && car.z > SERVICE.minZ && car.z < SERVICE.maxZ;
+  // Под крышей зала и сервиса машина отражает лампы, а не небо, и солнце её не освещает
+  function dress(now) {
+    if (!indoors()) left = true;
+    const hall = roof ?? (indoors() || inService());
+    lastNow = now;
+    if (hall === inside && !(hall && yard.env() !== shownEnv)) return;
+    if (hall !== inside) {
+      const k4 = model?.userData.k4;
+      k4?.group.traverse((n) => { if (n.isMesh && n.name !== 'shadow') n.receiveShadow = place === 'yard' && !hall; });
+    }
+    inside = hall;
+    shownEnv = null;
+    lastK = -1;
+    light(now);
+  }
   function reset() {
     if (!car) return;
     const fresh = C.newCar(track, car.i);
     for (const k of ['time', 'lapFrom', 'lap', 'last', 'best', 'half']) fresh[k] = car[k];
+    if (origin && (indoors() || !left)) Object.assign(fresh, origin); // ещё в зале — обратно на своё место
     car = fresh;
     camYaw = car.yaw;
     orbit.yaw = orbit.pitch = 0;
@@ -544,12 +603,18 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
   }
 
   // День или вечер: мир, фары и карта отражений.
+  let shownEnv = null;
   function light({ k, env }) {
+    if (inside) env = yard.env() ?? env;
+    if (env !== shownEnv) {
+      shownEnv = env;
+      if (model?.userData.k4) { setEnv4k(model.userData.k4, env, inside ? 1.1 : 1); if (cabin) cabin.tint.envMap = env; }
+    }
     if (k !== lastK) {
       lastK = k;
+      if (model?.userData.k4) setStrip4k(model.userData.k4, inside ? 1 : 0.2 * (1 - k)); // подсветка зала на улице не нужна
       world?.setNight(k);
-      headlight.material.opacity = k * 0.8;
-      headlight.visible = k > 0.01;
+      shine();
     }
     if (world) scene.environment = env; // во дворе свет и отражения ведёт сам сайт
   }
@@ -557,7 +622,8 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
   function sky(dt) {
     if (!weather) return;
     weather.shelter(car, spec);
-    weather.update(dt, camera.position, { inCar: view === 'cabin' && !params.moto, k: lastK, lights: world?.lights ?? null });
+    const c = camera.position, roof = place === 'yard' && (within(c.x, c.z) || (c.x > SERVICE.minX && c.x < SERVICE.maxX && c.z > SERVICE.minZ && c.z < SERVICE.maxZ));
+    weather.update(dt, c, { indoor: roof, inCar: view === 'cabin' && !params.moto, k: lastK, lights: world?.lights ?? null });
   }
 
   // Всё готовим, пока экран закрыт: шейдеры и пробный кадр со всей трассой (иначе они собирались бы на ходу — рывками).
@@ -572,6 +638,15 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
       const n = track.pts.length, keep = [camera.position.clone(), camera.quaternion.clone()];
       yard.prepare(camera);
       try { await renderer.compileAsync(scene, camera); } catch (e) { console.warn('compile:', e); }
+      if (inside) { // начинаем в зале: примеряем и уличный свет, иначе его шейдеры собирались бы рывком прямо в дверях
+        renderer.render(scene, camera); await new Promise((r) => setTimeout(r, 60));
+        roof = false;
+        try {
+          dress(lastNow);
+          await renderer.compileAsync(scene, camera).catch((e) => console.warn('compile:', e));
+          if (model === mine) { renderer.render(scene, camera); await new Promise((r) => setTimeout(r, 60)); }
+        } finally { roof = null; if (model === mine) dress(lastNow); }
+      }
       for (const f of [0, 0.12, 0.2, 0.52, 0.66, 0.8, 0.97]) {
         if (model !== mine) return;
         const p = track.pts[Math.floor(f * n)];
@@ -603,18 +678,45 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
   const SHAKE = 1.7; // неровности на экране чуть заметнее настоящих: телом их зритель не чувствует
   // Камера позади машины не должна смотреть сквозь дом или забор: подтягиваем её ближе.
   let reach = 1;
+  // Проёмы, сквозь которые камера может смотреть: главная дверь и ворота сервиса
+  const between = (a, b, at) => (a - at) * (b - at) < 0;
+  const near = (f, x, z, m) => Math.abs(x - f[1]) < f[3] + m && Math.abs(z - f[2]) < f[4] + m;
+  const ROOMS_IN = FURNITURE.filter(([n]) => n === 'кабинеты' || n === 'ворота'), POSTS = FURNITURE.filter(([n]) => /^колонна|^ёлка/.test(n));
+  function blocked(x, z) {
+    if (ROOMS_IN.some((f) => near(f, x, z, 0.25))) return true; // перегородки кабинетов
+    if (!ROUTE.blocks.some((b) => x > b[0] && x < b[2] && z > b[1] && z < b[3])) { // камера на улице
+      if (indoors() && z > 0.1) { const c = car.x + ((x - car.x) * -car.z) / (z - car.z); return Math.abs(c - MAIN_DOOR.x) > MAIN_DOOR.half - 0.25; }
+      if (indoors()) return true;
+      if (car.x > SERVICE.minX && car.z > SERVICE.minZ && car.z < SERVICE.maxZ) { const c = car.z + ((z - car.z) * (ALLEY.gapX - car.x)) / (x - car.x); return x > ALLEY.gapX || c < SERVICE.gate[0] + 0.2 || c > SERVICE.gate[1] - 0.2; }
+      return false;
+    }
+    if (within(x, z, 0.35)) { // камера в зале
+      if (!between(car.z, z, 0)) return !indoors();
+      const c = car.x + ((x - car.x) * -car.z) / (z - car.z);
+      return Math.abs(c - MAIN_DOOR.x) > MAIN_DOOR.half - 0.25;
+    }
+    if (Math.abs(x - MAIN_DOOR.x) < MAIN_DOOR.half - 0.25 && Math.abs(z) < 0.4) return false; // в самом проёме
+    const gate = z > SERVICE.gate[0] + 0.2 && z < SERVICE.gate[1] - 0.2;
+    if (x > SERVICE.minX + 0.2 && x < SERVICE.maxX - 0.3 && z > SERVICE.minZ + 0.3 && z < SERVICE.maxZ - 0.3) { // камера в сервисе
+      if (car.x > SERVICE.minX) return false;
+      const c = car.z + ((z - car.z) * (ALLEY.gapX - car.x)) / (x - car.x);
+      return c < SERVICE.gate[0] + 0.2 || c > SERVICE.gate[1] - 0.2;
+    }
+    return !(gate && x > ALLEY.gapX - 0.4 && x < SERVICE.minX + 0.3);
+  }
   function clearDist(yaw, dist, dt, snap) {
     if (place !== 'yard') return dist;
     const cx = Math.cos(yaw), cz = Math.sin(yaw);
     let d = 1.5;
-    while (d < dist && !ROUTE.blocks.some((b) => { const x = car.x - cx * (d + 0.3), z = car.z + cz * (d + 0.3); return x > b[0] && x < b[2] && z > b[1] && z < b[3]; })) d += 0.25;
+    while (d < dist && !blocked(car.x - cx * (d + 0.3), car.z + cz * (d + 0.3))) d += 0.25;
     const want = Math.min(1, d / dist);
     reach = snap ? want : reach + (want - reach) * Math.min(1, dt * (want < reach ? 14 : 2.5));
     return dist * reach;
   }
   function pose(dt, input) {
-    model?.motion?.drive(car.v * dt, car.steer);
-    cabin.roll(car.v * dt, car.steer);
+    const rear = (car.reverse && car.v < 0 ? car.v : car.spin) * dt;
+    model?.motion?.drive(car.v * dt, car.steer, rear);
+    cabin.roll(car.v * dt, car.steer, rear);
     carRoot.position.set(car.x, Math.max(0, car.lift) * SHAKE, car.z);
     carRoot.rotation.y = car.yaw;
     const soft = Math.min(1, dt * 7);
@@ -622,8 +724,9 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
     roll += (lean - roll) * soft;
     pitch += (clamp(car.accLong * 0.004, -0.04, 0.04) - pitch) * soft;
     body.rotation.set(roll - car.sway * SHAKE, 0, pitch + car.nod * SHAKE);
-    tailMat.opacity = ((input.brake > 0 || input.hand > 0) && car.v > 0.3) || (input.throttle > 0 && car.v < -0.3) ? 1 : lastK * 0.45;
-    tails.forEach((s) => (s.visible = tailMat.opacity > 0.01));
+    const stops = ((input.brake > 0 || input.hand > 0) && car.v > 0.3) || (input.throttle > 0 && (car.v < -0.3 || input.brake > 0));
+    if (lamps) shine(stops);
+    else { tailMat.opacity = stops ? 1 : lit ? 0.45 : 0; tails.forEach((s) => (s.visible = tailMat.opacity > 0.01)); }
   }
 
   let rev = 0, headTurn = 0; // насколько камера «задним ходом»; куда повёрнута голова в повороте
@@ -686,17 +789,21 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
     const input = readInput();
     track.grip = weather?.grip ?? 1; // мокро или снег — шины держат хуже
     C.stepCar(car, input, dt, track, params);
+    dress(now);
     light(now);
     fit();
     pose(dt, input);
     strobes.tick(dt, lastK);
     aim(dt, false);
-    const es = motor.step(dt, car.v, car.reverse ? input.brake : input.throttle);
+    const es = motor.step(dt, car.v, car.reverse ? input.brake : input.throttle, car.reverse ? 0 : car.spin);
     hud(es);
     cabin.update(car.steer, Math.round(Math.abs(car.v) * 3.6), es.rpm, es.gear, blue);
     if (!engine && sound.enabled) engine = sound.driveStart(spec.sound || null);
     const [wet, snow] = weather?.road ?? [0, 0];
-    engine?.set({ ...es, speed: Math.abs(car.v), hit: Math.max(car.hit, car.jolt), slide: Math.max(car.slide, clamp(Math.abs(car.accLat) / (params.grip * track.grip) - 0.85, 0, 0.15) * 4), wet, snow, inside: view === 'cabin' && !params.moto });
+    renderer.getSize(size);
+    fx.update(dt, car, params, { wet, snow, night: Math.max(0, lastK), camera, height: size.y * renderer.getPixelRatio() });
+    kit.inside(view === 'cabin' && !params.moto);
+    engine?.set({ ...es, speed: Math.abs(car.v), hit: Math.max(car.hit, car.jolt), slide: Math.max(car.slide, clamp(Math.abs(car.accLat) / (params.grip * track.grip) - 0.85, 0, 0.15) * 4), wet, snow, burn: car.burn, skid: car.skid, inside: view === 'cabin' && !params.moto });
     if (place === 'yard') yard.prepare(camera);
     sky(dt);
     renderer.render(scene, camera);
@@ -704,21 +811,33 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
 
   return {
     // root — готовая машина (группа с моделью), carSpec — её данные из data.js, now — { k, env } как в frame
-    async show(root, carSpec, now, where = 'yard', id = carSpec.id) {
+    // from — где машина стоит в зале { x, z, yaw, path }; без него поездка начинается на трассе
+    async show(root, carSpec, now, where = 'yard', id = carSpec.id, from = null) {
       go(where);
+      origin = where === 'yard' && from ? { x: from.x, z: from.z, yaw: from.yaw } : null;
+      left = !origin;
+      inside = null;
+      $('.dm-exit').setAttribute('d', origin && from.path ? 'M' + from.path.map(([x, z]) => `${x.toFixed(1)} ${z.toFixed(1)}`).join('L') : '');
       spec = carSpec;
       model = root;
       params = C.carParams(spec);
       motor = C.makeEngine(params);
-      car = C.newCar(track, -6); // в 12 м до стартовой черты
+      car = Object.assign(C.newCar(track, -6), origin); // в 12 м до стартовой черты или там, где стоит в зале
       const shadow = root.getObjectByName('shadow'); // тень лежит на дороге и не кренится вместе с кузовом
       model.userData.shadow = shadow;
       if (shadow) shadow.removeFromParent();
+      const k4 = root.userData.k4, hush = k4?.group.raycast;
+      if (k4) k4.group.raycast = () => {}; // в зале нажатия по ней ловит лёгкая копия, а здесь лучи нужны
       hood = hoodPoint(root);
-      strobes = buildStrobes(root, spec, glow);
+      if (k4) k4.group.raycast = hush;
+      strobes = buildStrobes(root, spec, glow, { zones: kit.zones, shift: kit.shift(id) });
+      kit.use(id, strobes.moto);
+      lamps = k4 ? createLamps(k4, spec, { pool: false }) : null;
       cabin = dressCar(root, spec, id);
       body.add(strobes.group);
       carRoot.add(...strobes.pools);
+      scene.add(fx.group);
+      fx.clear();
       if (shadow) { carRoot.add(shadow); shadow.updateMatrixWorld(true); }
       body.add(root);
       headlight.position.set(spec.L / 2 + 6, 0.05, 0);
@@ -727,6 +846,7 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
         s.scale.setScalar(params.moto ? 0.28 : 0.42);
       });
       roll = pitch = 0;
+      shownEnv = null;
       lastK = -1;
       orbit.yaw = orbit.pitch = 0;
       orbit.zoom = 1;
@@ -735,17 +855,30 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
       override = null;
       carRoot.position.set(car.x, 0, car.z);
       carRoot.rotation.y = car.yaw;
+      if (origin) { // за кормой стена или соседи: смотрим оттуда, где есть место; поедем — камера сама встанет сзади
+        let top = -1;
+        for (const a of [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.3, -2.3, 2.8]) {
+          let d = 1.5;
+          const cx = Math.cos(car.yaw + a), cz = Math.sin(car.yaw + a);
+          while (d < 8 && !blocked(car.x - cx * (d + 0.3), car.z + cz * (d + 0.3)) && !POSTS.some((f) => near(f, car.x - cx * d, car.z + cz * d, 0.35))) d += 0.5;
+          const score = Math.min(d, 7) - Math.abs(a) * 0.8;
+          if (score > top + 0.01) { top = score; orbit.yaw = a; }
+        }
+      }
+      dress(now);
       light(now);
       fit();
       aim(0, true);
       sky(0);
-      tails.forEach((s) => (s.visible = true));
+      tails.forEach((s) => (s.visible = !lamps));
       await warm();
     },
     start() {
       running = true;
       clearInput();
+      const yaw = orbit.yaw; // ракурс, выбранный для старта в тесноте
       cycleView(view);
+      orbit.yaw = yaw;
       setStrobes(blue);
       ui.hidden = false;
       ui.dataset.place = place;
@@ -761,26 +894,39 @@ export function createDrive({ renderer, ui, skyTex, sound, t, yard, weather }) {
       ui.hidden = true;
       engine?.stop();
       engine = null;
+      kit.stop();
+      fx.clear();
+      fx.group.removeFromParent();
+      lamps?.dispose();
+      lamps = null;
       weather?.shelter(null);
       weather?.follow(yard.scene);
       carRoot.removeFromParent();
       if (strobes) { strobes.group.removeFromParent(); strobes.pools.forEach((p) => p.removeFromParent()); later(strobes.dispose); strobes = null; }
+      cabin?.undress?.();
       if (cabin) later(cabin.dispose);
       cabin = null;
+      const gone = model;
       if (model) {
         const shadow = model.userData.shadow;
-        if (shadow) { carRoot.remove(shadow); shadow.geometry.dispose(); }
+        if (shadow && model.userData.k4) model.userData.k4.group.add(shadow);
+        else if (shadow) { carRoot.remove(shadow); shadow.geometry.dispose(); }
         body.remove(model);
         const { paints = [], lowers = [] } = model.userData;
         later(() => [...paints, ...lowers].forEach((m) => m.dispose()));
         model = null;
       }
+      return gone; // машину «4K» сайт поставит обратно в зал
     },
     frame,
     cycleView,
-    setStrobes,
+    setStrobes, setBeams, kit, fx,
+    get lamps() { return lamps; }, get lit() { return lit; }, get strobes() { return strobes; },
     get strobe() { return blue; },
     reset,
+    toRoute() { origin = null; left = true; reset(); car = Object.assign(C.newCar(track, -6)); camYaw = car.yaw; }, // к старту маршрута в переулке
+    get inHall() { return !!car && indoors(); },
+    get hallField() { return hallField; },
     get ready() { return running; },
     get place() { return place; },
     root: carRoot,

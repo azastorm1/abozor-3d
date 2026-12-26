@@ -7,6 +7,7 @@
 // после включения звука, на скрытой вкладке звук ставится на паузу.
 
 import { createDriveSound, createWeatherSound } from './sound-drive.js';
+import { createSiren } from './siren.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rng = (seed) => {
@@ -334,12 +335,15 @@ export function createSound() {
     } });
     return driveSound(snd);
   }
+  // Сирены поездки (js/siren.js): нужен включённый звук
+  let sirens = null;
+  const siren = () => (enabled && ctx ? (sirens ??= createSiren({ ctx, out: master })) : null);
   // Дождь и ветер по погоде, гром через delay секунд. Узлы создаются при первом дожде.
   let openness = 1;
   function weatherSet(rain, wind, open) {
     openness = open;
     if (!enabled || !ctx || ctx.state !== 'running' || (!sky && rain + wind < 0.01)) return;
-    sky ??= createWeatherSound({ ctx, out: master, noise });
+    sky ??= createWeatherSound({ ctx, out: master, noise, fetchBytes, decode: decodeCopy });
     sky.set(rain, wind, open);
   }
   const thunder = (delay) => { if (enabled && ctx?.state === 'running') sky?.thunder(delay, openness); };
@@ -375,6 +379,7 @@ export function createSound() {
     preload,
     stopEngine,
     driveStart,
+    siren,
     weather: weatherSet,
     thunder,
     update,

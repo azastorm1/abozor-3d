@@ -72,6 +72,9 @@ export const RAISED = [[-140, 32, 170, 37, 0.06], [-140, 16.8, -109.2, 18, 0.1],
 // Проезжая часть перед салоном: z кромок. parking — край тротуара у салона, verge — газон между парковкой и дорогой.
 export const ROAD = { parking: 9, verge: [16.8, 18], z0: 18, z1: 32, farWalk: 37 };
 
+// Toyota Service внутри — на своём месте, за воротами переулка: туда заходят и заезжают без затемнения.
+export const SERVICE = { minX: ALLEY.gapX + 0.32, maxX: ALLEY.gapX + 22.4, minZ: TOYOTA.service[0] + 0.35, maxZ: TOYOTA.service[1] - 0.35, H: 5, gate: [-19.6, -15.4], gateH: 3.6 };
+
 // Где можно ходить: прямоугольники [x0, z0, x1, z1] без запаса на плечи (его добавляет main.js).
 // Соседние прямоугольники перекрываются — через перекрытие и проходят. Проём главной двери есть в обоих списках.
 const DOORWAY = [-MAIN_DOOR.half + 0.05, -1.6, MAIN_DOOR.half - 0.05, 2.6];
@@ -82,21 +85,22 @@ export const WALK = {
     [-121.6, 0.1, 151.6, 59.4], // тротуар, парковка, дорога, трава до зелёного забора: дальше стоят видимые блоки (EDGE)
     [-121.6, -57, YARD.link.x1, 2], // пустырь у дальнего выезда
     [ALLEY.x0, -50, ALLEY.gapX, 1.6], // переулок
+    [ALLEY.gapX - 1.2, SERVICE.gate[0] + 0.1, SERVICE.minX + 1.2, SERVICE.gate[1] - 0.1], // ворота сервиса
+    [SERVICE.minX, SERVICE.minZ, SERVICE.maxX, SERVICE.maxZ],
     [YARD.garage.x1 + 1, -57.4, 57, -43], // площадка у баннера
     [YARD.parking.x0 - 1, YARD.parking.z0, YARD.parking.x1, YARD.parking.z1],
     [YARD.lane.x0 - 3, YARD.lane.z0, YARD.lane.x1, YARD.lane.z1], // задний проезд
   ],
 };
 
-// Помещения Toyota стоят отдельно, далеко от зала; переход в них — через короткое затемнение.
+// Toyota Salon внутри стоит отдельно, далеко от зала; переход туда — через короткое затемнение.
 // Границы — где можно ходить; far — дальняя граница отрисовки камеры в этом месте.
 export const ROOMS = {
   street: { minX: ALLEY.x0, maxX: ALLEY.gapX, minZ: ALLEY.z0, maxZ: 0, H: 6.5, far: 1200 },
-  service: { minX: 600, maxX: 622, minZ: -18, maxZ: 0, H: 5, far: 60 },
   salon: { minX: 700, maxX: 720, minZ: -14, maxZ: 0, H: 5, far: 60 },
 };
 
-// Все ворота и двери. space — где стоит, pair — с какой соединена (обе должны ссылаться друг на друга).
+// Все ворота и двери. space — где стоит, pair — с какой соединена (обе должны ссылаться друг на друга); real — настоящий проём без перехода.
 // wall: 'x' — стена поперёк оси x (проём тянется по z), 'z' — стена вдоль x (проём по x). at — координата стены,
 // from…to — проём, into — в какую сторону от стены помещение (+1 или -1), h — высота, sign — название.
 // noSign — таблички над проёмом нет (на улице крупные вывески уже на самих зданиях); noSpot — без своей метки; dark — тёмное полотно с окошками.
@@ -105,16 +109,15 @@ export const DOORS = [
   { id: 'hall-door', space: 'hall', pair: 'street-door', kind: 'door', wall: 'x', at: HALL.maxX, into: -1, from: -9.6, to: -7.8, h: 2.5, sign: 'Toyota Salon' },
   { id: 'street-gate', space: 'street', pair: 'hall-gate', kind: 'gate', wall: 'x', at: ALLEY.x0, into: 1, from: -15.2, to: -10.6, h: 3.6, sign: 'Abozor Premium', noSign: true },
   { id: 'street-door', space: 'street', pair: 'hall-door', kind: 'door', wall: 'x', at: ALLEY.x0, into: 1, from: -9.6, to: -7.8, h: 2.5, sign: 'Abozor Premium', noSign: true, noSpot: true },
-  { id: 'street-service', space: 'street', pair: 'service-exit', kind: 'gate', wall: 'x', at: ALLEY.gapX, into: -1, from: -19.6, to: -15.4, h: 3.6, sign: 'Toyota Service', noSign: true, dark: true },
+  { id: 'street-service', space: 'street', real: true, kind: 'gate', wall: 'x', at: ALLEY.gapX, into: -1, from: SERVICE.gate[0], to: SERVICE.gate[1], h: SERVICE.gateH, sign: 'Toyota Service', noSign: true, dark: true },
   { id: 'street-salon', space: 'street', pair: 'salon-exit', kind: 'door', wall: 'x', at: ALLEY.gapX, into: -1, from: -12.0, to: -10.0, h: 2.7, sign: 'Toyota Salon', noSign: true },
-  { id: 'service-exit', space: 'service', pair: 'street-service', kind: 'gate', wall: 'x', at: 600, into: 1, from: -11.3, to: -6.7, h: 3.6, sign: 'Chiqish · Выход' },
   { id: 'salon-exit', space: 'salon', pair: 'street-salon', kind: 'door', wall: 'x', at: 700, into: 1, from: -8.1, to: -5.9, h: 2.7, sign: 'Chiqish · Выход' },
 ];
 
 // Всё, что стоит на полу и перегораживает путь: для проверок расстановки (прямоугольники по осям).
 // [имя, x, z, hx, hz]. «вход» и «проход» — запретные зоны для машин, а не предметы.
 export const FURNITURE = [
-  ['кабинеты', (OFFICE_ROOMS[0][0] + OFFICE_ROOMS[2][1]) / 2, -28 + OFFICE_DEPTH / 2, (OFFICE_ROOMS[2][1] - OFFICE_ROOMS[0][0]) / 2, OFFICE_DEPTH / 2],
+  ['кабинеты', (OFFICE_ROOMS[0][0] + OFFICE_ROOMS.at(-1)[1]) / 2, -28 + OFFICE_DEPTH / 2, (OFFICE_ROOMS.at(-1)[1] - OFFICE_ROOMS[0][0]) / 2, OFFICE_DEPTH / 2],
   ['ворота', (SHUTTER.x0 + SHUTTER.x1) / 2, -27.6, (SHUTTER.x1 - SHUTTER.x0) / 2, 0.4],
   ['остров', ISLAND.x, ISLAND.z, 3.1, 2.3],
   ['стойка менеджера', DESK.x, DESK.z, 0.9, 0.55],

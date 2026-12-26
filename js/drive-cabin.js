@@ -16,7 +16,8 @@ export const CABIN = {
 const V = new THREE.Vector3(), M = new THREE.Matrix4();
 const cuts = new Map(); // id машины и сетка → наборы граней
 // Разложить грани сетки по корзинам: test(x, y, z центра в осях машины) → номер корзины. Вершины — общие.
-function cut(o, inv, key, count, test) {
+// fits(корзина, x, y, z) — проверка каждой вершины: длинный треугольник днища с центром в колесе не должен крутиться вместе с ним.
+function cut(o, inv, key, count, test, fits, rolls) {
   const g = o.geometry, name = `${key}:${g.uuid}`;
   if (cuts.has(name)) return cuts.get(name);
   const pos = g.attributes.position, idx = g.index, n = idx ? idx.count : pos.count, bins = Array.from({ length: count }, () => []);
@@ -25,8 +26,11 @@ function cut(o, inv, key, count, test) {
   for (let i = 0; i < pos.count; i++) { V.fromBufferAttribute(pos, i).applyMatrix4(M); V.toArray(P, i * 3); }
   for (let t = 0; t < n; t += 3) {
     const a = idx ? idx.getX(t) : t, b = idx ? idx.getX(t + 1) : t + 1, c = idx ? idx.getX(t + 2) : t + 2;
-    bins[test((P[a * 3] + P[b * 3] + P[c * 3]) / 3, (P[a * 3 + 1] + P[b * 3 + 1] + P[c * 3 + 1]) / 3, (P[a * 3 + 2] + P[b * 3 + 2] + P[c * 3 + 2]) / 3)].push(a, b, c);
+    let k = test((P[a * 3] + P[b * 3] + P[c * 3]) / 3, (P[a * 3 + 1] + P[b * 3 + 1] + P[c * 3 + 1]) / 3, (P[a * 3 + 2] + P[b * 3 + 2] + P[c * 3 + 2]) / 3);
+    if (k && fits && ![a, b, c].every((v) => fits(k, P[v * 3], P[v * 3 + 1], P[v * 3 + 2]))) k = 0;
+    bins[k].push(a, b, c);
   }
+  if (rolls?.length && bins.slice(3).some((b) => b.length)) keepStill(P, idx ? idx.array : null, n, bins, rolls);
   const out = bins.map((list) => {
     if (!list.length) return null;
     const q = new THREE.BufferGeometry();
@@ -37,6 +41,45 @@ function cut(o, inv, key, count, test) {
   });
   cuts.set(name, out);
   return out;
+}
+// Что внутри колеса не крутится: куски днища и арок (деталь начинается в колесе, а продолжается снаружи) и тормозные суппорты
+// (деталь сбоку от оси, и второй такой же в колесе нет — у спиц, гаек и шашек протектора всегда есть пары по кругу).
+function keepStill(P, index, n, bins, rolls) {
+  const up = new Uint32Array(P.length / 3).map((_, i) => i), weld = new Map(), at = (t) => (index ? index[t] : t);
+  const root = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  const join = (a, b) => { a = root(a); b = root(b); if (a !== b) up[b] = a; };
+  for (let i = 0; i < up.length; i++) { // одинаковые точки у колёс — одна точка
+    const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
+    if (!rolls.some((r) => Math.abs(x - r.x) < r.r * 1.3 && Math.abs(y - r.y) < r.r * 1.3 && z > r.z0 - 0.1 && z < r.z1 + 0.1)) continue;
+    const id = (Math.round((x + 5) * 2000) * 16384 + Math.round((y + 1) * 2000)) * 16384 + Math.round((z + 2) * 2000);
+    if (weld.has(id)) join(weld.get(id), i); else weld.set(id, i);
+  }
+  const all = new Map();
+  for (let t = 0; t < n; t += 3) { join(at(t), at(t + 1)); join(at(t), at(t + 2)); }
+  for (let t = 0; t < n; t += 3) { const k = root(at(t)); all.set(k, (all.get(k) || 0) + 1); }
+  for (let b = 3; b < bins.length; b++) {
+    const r = rolls[b - 3], list = bins[b], parts = new Map();
+    for (let t = 0; t < list.length; t += 3) {
+      const k = root(list[t]);
+      let q = parts.get(k);
+      if (!q) parts.set(k, (q = { count: 0, x0: 9, x1: -9, y0: 9, y1: -9, z0: 9, z1: -9 }));
+      q.count++;
+      for (let e = 0; e < 3; e++) { const i = list[t + e] * 3; q.x0 = Math.min(q.x0, P[i]); q.x1 = Math.max(q.x1, P[i]); q.y0 = Math.min(q.y0, P[i + 1]); q.y1 = Math.max(q.y1, P[i + 1]); q.z0 = Math.min(q.z0, P[i + 2]); q.z1 = Math.max(q.z1, P[i + 2]); }
+    }
+    for (const q of parts.values()) { q.d = Math.hypot((q.x0 + q.x1) / 2 - r.x, (q.y0 + q.y1) / 2 - r.y) / r.r; q.size = Math.hypot(q.x1 - q.x0, q.y1 - q.y0) / r.r; q.w = q.z1 - q.z0; }
+    const still = new Set();
+    for (const [k, q] of parts) {
+      if (q.count < all.get(k) * 0.6 && q.size < 1.7) { still.add(k); continue; }
+      if (q.d < 0.3 || q.d > 0.75 || q.size < 0.3 || q.size > 1.1 || q.w < 0.03) continue;
+      let same = 0;
+      for (const p of parts.values()) if (Math.abs(p.d - q.d) < 0.05 && Math.abs(p.size - q.size) < 0.12 && Math.abs(p.w - q.w) < 0.02) same++;
+      if (same < 3) still.add(k);
+    }
+    if (!still.size) continue;
+    const roll = [];
+    for (let t = 0; t < list.length; t += 3) (still.has(root(list[t])) ? bins[0] : roll).push(list[t], list[t + 1], list[t + 2]);
+    bins[b] = roll;
+  }
 }
 const twin = (o, geometry, material) => { // ещё одна сетка на том же месте
   const m = new THREE.Mesh(geometry, material);
@@ -176,6 +219,7 @@ function findWheels(meshes, inv, W, tyre, moto) {
 // ---------- Сборка ----------
 // root — машина в нуле, носом в +x. Возвращает переключатель «снаружи / изнутри».
 export function dressCar(root, spec, id) {
+  if (root.userData.k4) return dress4k(root, spec, root.userData.k4);
   const cfg = CABIN[id] || {}, L = spec.L, W = spec.W, H = spec.H, moto = L < 3;
   root.updateMatrixWorld(true);
   const inv = root.matrixWorld.clone().invert(), meshes = [], windows = [], swaps = [];
@@ -206,12 +250,12 @@ export function dressCar(root, spec, id) {
   rolls.forEach((r, i) => { pivots[i + 1].position.set(r.x, r.y, r.z); pivots[i + 1].rotation.order = 'YZX'; });
   root.add(...pivots);
   if (rolls.length || cr || cfg.own) for (const o of meshes) {
-    const m = o.material, paint = m.userData.paint, still = m.transparent || paint || /caliper|brake.?pad|support/i.test(m.name + o.name);
+    const m = o.material, paint = m.userData.paint, still = m.transparent || paint || /caliper|brake.?pad|support|under.?(body|carriage|side)|suspension|chassis|axle/i.test(m.name + o.name);
     const bins = cut(o, inv, 'parts', 3 + rolls.length, (x, y, z) => {
       if (!still) for (let i = 0; i < rolls.length; i++) { const r = rolls[i]; if (z > r.z0 && z < r.z1 && (x - r.x) ** 2 + (y - r.y) ** 2 < r.r2) return 3 + i; }
       if (cfg.own) return !m.transparent && (!paint || cfg.opaque) && inCabin(x, y, z) && !paint ? 1 : 0;
       return !m.transparent && atRim(x, y, z) ? 2 : 0;
-    });
+    }, (k, x, y, z) => { const r = rolls[k - 3]; return !r || (z > r.z0 - 0.04 && z < r.z1 + 0.04 && Math.hypot(x - r.x, y - r.y) < r.r * 1.03); }, rolls);
     if (bins.filter(Boolean).length < 2 && bins[0]) continue; // вырезать нечего
     if (bins[0]) twin(o, bins[0], m);
     if (bins[1]) swaps.push(twin(o, bins[1], m));
@@ -248,8 +292,9 @@ export function dressCar(root, spec, id) {
     },
     wheels: rolls,
     // distance — сколько проехали за кадр, steer — угол передних колёс
-    roll(distance, steer) {
-      rolls.forEach((r, i) => { const p = pivots[i + 1].rotation; p.z = (p.z - distance / r.r) % (2 * Math.PI); p.y = r.front && !moto ? steer : 0; });
+    // rear — то же для задних: в заносе и при бернауте они крутятся быстрее, чем едет машина, на ручнике стоят
+    roll(distance, steer, rear = distance) {
+      rolls.forEach((r, i) => { const p = pivots[i + 1].rotation; p.z = (p.z - (r.front ? distance : rear) / r.r) % (2 * Math.PI); p.y = r.front && !moto ? steer : 0; });
     },
     update(steer, kmh, rpm, gear, blue) {
       if (cr) pivots[0].quaternion.setFromAxisAngle(axis, steer * 9);
@@ -258,5 +303,147 @@ export function dressCar(root, spec, id) {
       own.dash.draw(kmh, rpm, gear, blue);
     },
     dispose() { tint.dispose(); if (own?.root.parent === root) own.root.removeFromParent(); }, // салон общий: мог уже переехать в другую машину
+  };
+}
+
+// ---------- Машина «4K» ----------
+// У неё каждая деталь помечена классом (js/car4k.js): колёса, суппорты, стёкла и кожа руля известны точно, гадать по местам не нужно.
+// Салон — настоящий, руль крутится вместе с подушкой и кнопками. После поездки машина возвращается в зал, поэтому всё убираем за собой.
+const ROLL = new Set(['tyre', 'tread', 'rim', 'rimlip', 'rimlogo', 'rotor', 'rotorhat', 'whitewall', 'wheeldisc']);
+const PANES = new Set(['glass', 'glassfront', 'glassrear', 'roofglass', 'roofglassin']);
+const STAY = /caliper|under|paint|glass|leather|plastin|tail|lens|lamp|drl|carpet|headliner|icons|reflector|exhaust|plate/; // внутри колеса не крутится
+const midCuts = new WeakMap(); // геометрия облегчённых машин остаётся в памяти — и её наборы граней тоже
+
+function points(o, inv) {
+  const pos = o.geometry.attributes.position, P = new Float32Array(pos.count * 3);
+  M.multiplyMatrices(inv, o.matrixWorld);
+  for (let i = 0; i < pos.count; i++) V.fromBufferAttribute(pos, i).applyMatrix4(M).toArray(P, i * 3);
+  return P;
+}
+// Разложить грани по корзинам. where(P, i) — номер корзины вершины или 0; грань уходит из корзины 0, только если туда попали все три вершины.
+function split(o, P, count, where) {
+  const g = o.geometry, idx = g.index, n = idx ? idx.count : P.length / 3, own = new Uint8Array(P.length / 3), size = new Uint32Array(count);
+  let any = false;
+  for (let i = 0; i < own.length; i++) if ((own[i] = where(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]))) any = true;
+  if (!any) return null;
+  const at = (t) => (idx ? idx.array[t] : t), bin = new Uint8Array(n / 3);
+  for (let t = 0; t < n; t += 3) { const a = own[at(t)]; size[(bin[t / 3] = a && a === own[at(t + 1)] && a === own[at(t + 2)] ? a : 0)] += 3; }
+  if (size[0] === n) return null;
+  const Type = own.length > 65535 ? Uint32Array : Uint16Array, lists = [...size].map((k) => (k ? new Type(k) : null)), w = new Uint32Array(count);
+  for (let t = 0; t < n; t += 3) { const b = bin[t / 3], L = lists[b]; L[w[b]++] = at(t); L[w[b]++] = at(t + 1); L[w[b]++] = at(t + 2); }
+  return lists.map((list) => {
+    if (!list) return null;
+    const q = new THREE.BufferGeometry();
+    for (const [k, v] of Object.entries(g.attributes)) q.setAttribute(k, v);
+    q.setIndex(new THREE.BufferAttribute(list, 1));
+    q.boundingSphere = g.boundingSphere?.clone() ?? null;
+    q.boundingBox = g.boundingBox?.clone() ?? null;
+    return q;
+  });
+}
+
+function dress4k(root, spec, car) {
+  const L = spec.L, W = spec.W, H = spec.H, moto = L < 3, undo = [], meshes = [];
+  root.updateMatrixWorld(true);
+  const inv = root.matrixWorld.clone().invert(), kind = (o) => o.material.userData.k4;
+  car.scene.traverse((o) => { if (o.isMesh && o.visible) meshes.push(o); });
+
+  const env = car.mats[0]?.envMap ?? null;
+  const tint = new THREE.MeshPhysicalMaterial({ name: 'drive-tint', color: 0x020304, roughness: 0.045, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, ior: 1.52, transparent: true, opacity: 0.985, side: THREE.DoubleSide, forceSinglePass: true, envMap: env, envMapIntensity: 0.5 });
+
+  // Колёса: по вершинам шин
+  const spots = new Map();
+  for (const o of meshes) if (kind(o) === 'tyre' || kind(o) === 'tread') {
+    const P = points(o, inv);
+    for (let i = 0; i < P.length; i += 3) {
+      const key = `${P[i] > 0}${moto ? '' : P[i + 2] > 0}`;
+      if (!spots.has(key)) spots.set(key, new THREE.Box3());
+      spots.get(key).expandByPoint(V.set(P[i], P[i + 1], P[i + 2]));
+    }
+  }
+  const rolls = [...spots.values()].map((b) => {
+    const r = (b.max.y - b.min.y) / 2;
+    return { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2, r, z0: b.min.z - 0.03, z1: b.max.z + 0.03, r2: (r * 1.02) ** 2, in2: (r * 0.86) ** 2, front: b.min.x + b.max.x > 0 };
+  });
+
+  // Руль: кожаный обод. Наклон — по меньшей оси облака точек в плоскости симметрии.
+  let wheel = null;
+  for (const o of meshes) if (kind(o) === 'wheelleather') {
+    const P = points(o, inv), n = P.length / 3;
+    let mx = 0, my = 0, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < P.length; i += 3) { mx += P[i] / n; my += P[i + 1] / n; z0 = Math.min(z0, P[i + 2]); z1 = Math.max(z1, P[i + 2]); }
+    let xx = 0, xy = 0, yy = 0;
+    for (let i = 0; i < P.length; i += 3) { const a = P[i] - mx, b = P[i + 1] - my; xx += a * a; xy += a * b; yy += b * b; }
+    const t = 0.5 * Math.atan2(2 * xy, xx - yy) + Math.PI / 2; // поперёк длинной оси
+    let ax = Math.cos(t), ay = Math.sin(t);
+    if (ax > 0) { ax = -ax; ay = -ay; } // к водителю
+    let u0 = Infinity, u1 = -Infinity, h0 = Infinity, h1 = -Infinity;
+    for (let i = 0; i < P.length; i += 3) { const a = P[i] - mx, b = P[i + 1] - my, h = a * ax + b * ay, u = -a * ay + b * ax; u0 = Math.min(u0, u); u1 = Math.max(u1, u); h0 = Math.min(h0, h); h1 = Math.max(h1, h); }
+    const u = (u0 + u1) / 2;
+    wheel = { x: mx - ay * u, y: my + ax * u, z: (z0 + z1) / 2, r: (z1 - z0) / 2, axis: new THREE.Vector3(ax, ay, 0), h0: h0 - 0.012, h1: h1 + 0.035 };
+  }
+  const eye = moto || !wheel ? new THREE.Vector3(-L * 0.02, H * 0.79, moto ? 0 : -W * 0.19)
+    : new THREE.Vector3(wheel.x - 0.47, Math.min(wheel.y + 0.27, H * 0.815), wheel.z);
+
+  // Корзины: 0 — остаётся, 1 — руль, дальше по колёсам, потом суппорты (поворачивают вместе с колесом, но не вращаются)
+  const N = rolls.length, pivots = [], add = (x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.order = 'YZX'; root.add(g); pivots.push(g); return g; };
+  const steering = wheel && add(wheel.x, wheel.y, wheel.z), hubs = rolls.map((r) => add(r.x, r.y, r.z)), yokes = rolls.map((r) => (r.front && !moto ? add(r.x, r.y, r.z) : null));
+  const place = [null, steering, ...hubs, ...yokes];
+  const cache = car.shared ? midCuts : car.cuts;
+  for (const o of meshes) {
+    const k = kind(o);
+    if (PANES.has(k)) { const was = o.material; o.material = tint; o.userData.pane = k; undo.push(() => { o.material = was; delete o.userData.pane; }); continue; }
+    if (o.material.transparent && !/wheel/.test(k)) continue;
+    let parts = cache.get(o.geometry);
+    if (parts === undefined) {
+      const P = points(o, inv), rollAll = ROLL.has(k), rollIn = !rollAll && !moto && !STAY.test(k), brake = /caliper/.test(k), inner = wheel && !/paint|under|tread|tyre|rim|rotor|lamp|drl/.test(k);
+      parts = split(o, P, 2 + 2 * N, (x, y, z) => {
+        if (rollAll || rollIn || brake) for (let i = 0; i < N; i++) {
+          const r = rolls[i];
+          if (z > r.z0 && z < r.z1 && (x - r.x) ** 2 + (y - r.y) ** 2 < (rollIn ? r.in2 : r.r2)) return brake ? (yokes[i] ? 2 + N + i : 0) : 2 + i;
+        }
+        if (inner && Math.abs(z - wheel.z) < wheel.r * 1.05) {
+          const a = x - wheel.x, b = y - wheel.y, h = a * wheel.axis.x + b * wheel.axis.y;
+          if (h > wheel.h0 && h < wheel.h1 && a * a + b * b + (z - wheel.z) ** 2 - h * h < (wheel.r * 1.04) ** 2) return 1;
+        }
+        return 0;
+      });
+      cache.set(o.geometry, parts);
+    }
+    if (!parts) continue;
+    const twins = [];
+    parts.forEach((g, b) => {
+      if (!g) return;
+      if (!b) { twins.push(twin(o, g, o.material)); return; }
+      const pivot = place[b], part = new THREE.Mesh(g, o.material);
+      part.receiveShadow = o.receiveShadow;
+      part.matrixAutoUpdate = false;
+      part.matrix.makeTranslation(-pivot.position.x, -pivot.position.y, -pivot.position.z).multiply(M.multiplyMatrices(inv, o.matrixWorld));
+      pivot.add(part);
+    });
+    o.visible = false;
+    undo.push(() => { o.visible = true; twins.forEach((t) => t.removeFromParent()); });
+  }
+  let inside = false;
+  return {
+    eye, tint, moto, wheels: rolls, wheel, get inside() { return inside; },
+    look(on) {
+      if (on === inside) return;
+      inside = on;
+      tint.opacity = on ? 0.2 : 0.985;
+      tint.envMapIntensity = on ? 0.12 : 0.5;
+      tint.clearcoat = on ? 0.05 : 1;
+    },
+    roll(distance, steer, rear = distance) {
+      rolls.forEach((r, i) => {
+        const p = hubs[i].rotation, y = r.front && !moto ? steer : 0;
+        p.z = (p.z - (r.front ? distance : rear) / r.r) % (2 * Math.PI);
+        p.y = y;
+        if (yokes[i]) yokes[i].rotation.y = y;
+      });
+    },
+    update(steer) { steering?.quaternion.setFromAxisAngle(wheel.axis, steer * 9); },
+    undress() { undo.forEach((f) => f()); undo.length = 0; pivots.forEach((p) => p.removeFromParent()); }, // сразу после поездки
+    dispose() { tint.dispose(); },
   };
 }

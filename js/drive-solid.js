@@ -126,12 +126,23 @@ export function makeField([x0, z0, x1, z1], cell = 0.2) {
   return { w, h, cell, x0, z0, hit, mesh, solid, line, polygon, measure, at, touch, get dist() { return dist; } };
 }
 
+// Несколько планов вместе: улица и зал. Контакт — самый глубокий из всех.
+export const touchAll = (...fields) => (x, z, r) => {
+  let best = null;
+  for (const f of fields) {
+    if (!f || x < f.x0 || z < f.z0 || x > f.x0 + f.w * f.cell || z > f.z0 + f.h * f.cell) continue;
+    const c = f.touch(x, z, r);
+    if (c && (!best || c.deep > best.deep)) best = c;
+  }
+  return best;
+};
+
 // Обойти сцену. skip — корни, которые не берём (машины: их задают прямоугольники solids). Невидимые сейчас части улицы
 // тоже берём: их прячет только отсечение дальних предметов.
 export function fieldFromScene(scene, { bounds, skip = [], solids = [], lines = [], hall }) {
   const field = makeField(bounds), no = new Set(skip), B = { x0: Infinity };
   const walk = (o) => {
-    if (no.has(o)) return;
+    if (no.has(o) || o.name === 'weather') return; // капли и снег — не предметы
     if (o.isMesh && o.name !== 'shadow') take(o);
     for (const c of o.children) walk(c);
   };

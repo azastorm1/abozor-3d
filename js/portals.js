@@ -1,11 +1,11 @@
 // Ворота и двери в восточной стене зала, переулок за ней и два помещения в нём
 // (по одну сторону Toyota Service, по другую Toyota Salon). Где что стоит и что с чем соединено — ALLEY, ROOMS и DOORS
-// в layout.js. Переулок стоит на своём месте: с главной улицы в него входят пешком. Помещения Toyota — отдельно,
-// далеко в стороне; в них и через восточную стену зала проходят через затемнение (main.js).
+// в layout.js. Переулок и сервис стоят на своих местах: с улицы в них входят и въезжают. Toyota Salon внутри — отдельно,
+// далеко в стороне; в него и через восточную стену зала проходят через затемнение (main.js).
 // Сам переулок, двор и задний проезд — в yard.js (по видео настоящего места). Помещения Toyota — заготовки: внутри съёмки не было.
 import * as THREE from 'three';
 import * as T from './textures.js';
-import { ALLEY, DOORS, MAIN_DOOR, ROOMS } from './layout.js';
+import { ALLEY, DOORS, MAIN_DOOR, ROOMS, SERVICE } from './layout.js';
 import { buildYard } from './yard.js';
 
 const std = (color, roughness = 0.8, metalness = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
@@ -99,8 +99,9 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, m
   const cars = []; // машины на улице и в помещениях: модели подставит общий загрузчик в main.js
   const doors = [];
   const evening = []; // что меняется вечером: функции от k (0 — день, 1 — вечер)
-  const groups = { hall: new THREE.Group() };
-  scene.add(groups.hall);
+  const groups = { hall: new THREE.Group() }, service = new THREE.Group(); // сервис рисуем вместе с улицей, когда туда есть взгляд
+  service.visible = false;
+  scene.add(groups.hall, service);
   for (const id of Object.keys(ROOMS)) {
     groups[id] = new THREE.Group();
     groups[id].visible = false;
@@ -144,7 +145,7 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, m
   // Местные оси проёма: x — вдоль стены, y — вверх, z — от стены в помещение. Всё не ближе 2 см к стене.
   function doorway(def) {
     const { space, kind, wall, at, into, from, to, h } = def;
-    const target = spaceOf(def.pair);
+    const target = def.real ? def.space : spaceOf(def.pair);
     const w = to - from, mid = (from + to) / 2, alongX = wall === 'x';
     const g = new THREE.Group();
     g.position.set(alongX ? at : mid, 0, alongX ? mid : at);
@@ -152,7 +153,7 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, m
     groups[space].add(g);
     const pick = { type: 'portal', door: def.id };
 
-    plane(w, h, new THREE.MeshBasicMaterial({ map: glimpse[target]() }), 0, h / 2, 0.03, g);
+    if (!def.real) plane(w, h, new THREE.MeshBasicMaterial({ map: glimpse[target]() }), 0, h / 2, 0.03, g);
     const headH = kind === 'gate' ? 0.5 : 0.2;
     for (const s of [-1, 1]) box(0.16, h, 0.14, frameMat, s * (w / 2 + 0.08), h / 2, 0.09, g);
     box(w + 0.32, headH, kind === 'gate' ? 0.34 : 0.16, headMat, 0, h + headH / 2, kind === 'gate' ? 0.19 : 0.1, g);
@@ -164,7 +165,7 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, m
       plane(sw, sw * (160 / 1024), textSign(def.sign, sw), 0, signY, 0.095, g);
     }
 
-    const d = { space, kind, x: alongX ? at : mid, z: alongX ? mid : at, open: 0, reach: kind === 'gate' ? 6.5 : 4, lamp: null };
+    const d = { id: def.id, space, kind, real: !!def.real, x: alongX ? at : mid, z: alongX ? mid : at, open: 0, reach: kind === 'gate' ? 6.5 : 4, lamp: null };
     if (kind === 'gate') {
       // секционные электрические ворота: полотно уезжает вверх, под перемычку
       const tone = def.dark ? ['#2f323a', '#454954', '#16181c'] : ['#b9bdc3', '#e4e7ea', '#6b7076'];
@@ -181,9 +182,10 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, m
       slats.wrapS = slats.wrapT = THREE.RepeatWrapping;
       const rows = h / 1.2;
       slats.repeat.set(1, rows);
-      const panel = plane(w, h, std(0xffffff, 0.45, 0.45, { map: slats }), 0, h / 2, 0.09, g);
+      const panel = plane(w, h, std(0xffffff, 0.45, 0.45, { map: slats, side: def.real ? THREE.DoubleSide : THREE.FrontSide }), 0, h / 2, 0.09, g);
       panel.userData.pick = pick;
       picks.push(panel);
+      d.panel = panel;
       d.apply = (k) => {
         const s = 1 - 0.93 * k;
         panel.scale.y = s;
@@ -228,8 +230,9 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, m
     const off = at + into * 0.35;
     const spotY = h + headH + (def.noSign ? 0.45 : 1.0); // под крупной вывеской здания или над своей табличкой
     const spot = { type: 'portal', space, door: def.id, name: target === 'hall' ? `← ${def.sign}` : def.sign, pos: new THREE.Vector3(alongX ? off : mid, spotY, alongX ? mid : off) };
-    if (space === 'service' || space === 'salon') spot.i18n = 'street';
+    if (space === 'salon') spot.i18n = 'street';
     hotspots.push(spot);
+    if (def.real) hotspots.push({ type: 'portal', space, door: def.id, name: '', i18n: 'street', inside: true, pos: new THREE.Vector3(at - into * 0.5, h - 0.7, mid) }); // выход, если зашли внутрь
   }
   DOORS.forEach(doorway);
   // Главная дверь (сама она в showroom.js): метки по обе стороны. Метка у въезда в переулок видна издалека —
@@ -247,15 +250,61 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, m
   const ledMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
   const ceilMat = std(0x1c1e22, 0.95);
 
-  function room(id, title, { floor, floorRough, wall }) {
-    const R = ROOMS[id], W = R.maxX - R.minX, D = R.maxZ - R.minZ, cx = (R.minX + R.maxX) / 2, cz = (R.minZ + R.maxZ) / 2;
-    const g = groups[id];
+  // Сервис: свет ламп запечён в рисунок — бетон темнеет к стенам, стены — к полу и потолку, низ окрашен тёмным
+  const css = (hex, k) => `rgb(${[16, 8, 0].map((s) => Math.min(255, Math.round(((hex >> s) & 255) * k)))})`;
+  const speck = (c, w, h, n, a) => { for (let i = 0; i < n; i++) { const x = (i * 7919 + ((i * i) % 613)) % w, y = (i * 104729 + ((i * 37) % 911)) % h, r = 4 + ((i * 31) % 46); c.fillStyle = i % 2 ? `rgba(255,255,255,${a})` : `rgba(0,0,0,${a * 1.5})`; c.beginPath(); c.ellipse(x, y, r, r * (0.4 + (i % 5) * 0.12), i, 0, 7); c.fill(); } };
+  function garageWall(hex) {
+    const t = canvasTexture(1024, 640, (c, w, h) => {
+      const m = h / 5; // пикселей в метре по высоте
+      c.fillStyle = css(hex, 1.12); c.fillRect(0, 0, w, h);
+      c.fillStyle = css(0x3c4047, 1); c.fillRect(0, h - 1.35 * m, w, 1.35 * m);
+      c.fillStyle = '#c4202b'; c.fillRect(0, h - 1.43 * m, w, 0.08 * m);
+      speck(c, w, h, 260, 0.004);
+      for (let k = 0; k < 4; k++) { c.fillStyle = 'rgba(0,0,0,.32)'; c.fillRect(k * 256, 0, 3, h); c.fillStyle = 'rgba(255,255,255,.16)'; c.fillRect(k * 256 + 3, 0, 2, h); }
+      const v = c.createLinearGradient(0, 0, 0, h);
+      for (const [at, a] of [[0, 0.5], [0.12, 0.12], [0.35, 0], [0.7, 0.06], [0.93, 0.25], [1, 0.6]]) v.addColorStop(at, `rgba(8,10,14,${a})`);
+      c.fillStyle = v; c.fillRect(0, 0, w, h);
+    });
+    t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8;
+    return t;
+  }
+  function garageFloor(hex, W, D, gate) { // gate — на каком метре от дальней стены стоят ворота: от них тянутся следы шин
+    const t = canvasTexture(1408, 1024, (c, w, h) => {
+      const X = w / W, Y = h / D;
+      c.fillStyle = css(hex, 1.2); c.fillRect(0, 0, w, h);
+      speck(c, w, h, 900, 0.014);
+      for (let z = 2; z < D; z += 3.2) { const y = z * Y, b = c.createLinearGradient(0, y - 60, 0, y + 60); b.addColorStop(0, 'rgba(255,255,255,0)'); b.addColorStop(0.5, 'rgba(255,255,255,.13)'); b.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = b; c.fillRect(1.5 * X, y - 60, w - 3 * X, 120); }
+      c.fillStyle = 'rgba(0,0,0,.4)';
+      for (let x = 4.5; x < W; x += 4.5) c.fillRect(x * X, 0, 2, h);
+      for (let z = 4; z < D; z += 4) c.fillRect(0, z * Y, w, 2);
+      for (const [s, a, l] of [[-0.8, 0.1, 13], [0.8, 0.1, 13], [-0.62, 0.07, 9], [0.95, 0.07, 10]]) { const b = c.createLinearGradient(0, 0, l * X, 0); b.addColorStop(0, `rgba(0,0,0,${a * 2})`); b.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = b; c.fillRect(0, (gate + s) * Y - 6, l * X, 13); }
+      for (const [x0, y0, x1, y1, len] of [[0, 0, 0, 1, D], [0, 1, 0, 0, D], [0, 0, 1, 0, W], [1, 0, 0, 0, W]]) { const k = 1.6 / len, b = c.createLinearGradient(x0 * w, y0 * h, (x0 + (x1 - x0) * k) * w, (y0 + (y1 - y0) * k) * h); b.addColorStop(0, 'rgba(0,0,0,.5)'); b.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = b; c.fillRect(0, 0, w, h); }
+    });
+    t.anisotropy = 16;
+    return t;
+  }
+
+  function room(R, g, title, { floor, floorRough, wall, open = false }) {
+    const W = R.maxX - R.minX, D = R.maxZ - R.minZ, cx = (R.minX + R.maxX) / 2, cz = (R.minZ + R.maxZ) / 2;
     const wallMat = std(wall, 0.92);
-    plane(W, D, std(floor, floorRough, 0.15), cx, 0, cz, g, -Math.PI / 2);
-    plane(W, R.H, wallMat, cx, R.H / 2, R.minZ, g);
-    plane(W, R.H, wallMat, cx, R.H / 2, R.maxZ, g, 0, Math.PI);
-    plane(D, R.H, wallMat, R.minX, R.H / 2, cz, g, 0, Math.PI / 2);
-    plane(D, R.H, wallMat, R.maxX, R.H / 2, cz, g, 0, -Math.PI / 2);
+    const floorMat = std(floor, floorRough, 0.15);
+    if (open) { // помещение на улице: солнце внутрь не попадает, светят лампы под потолком
+      for (const [m, map, k] of [[wallMat, garageWall(wall), 0.42], [floorMat, garageFloor(floor, W, D, (open.gate[0] + open.gate[1]) / 2 - R.minZ), 0.34]]) {
+        m.color.set(0xffffff); m.emissive.set(0xffffff);
+        m.map = m.emissiveMap = map; m.emissiveIntensity = k;
+      }
+    }
+    // развёртка стены в метрах: рисунок повторяется каждые 8 м, по высоте — от пола до потолка
+    const inMetres = (o, w, y0, y1) => { const uv = o.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * w) / 8, (y0 + uv.getY(i) * (y1 - y0)) / R.H); };
+    plane(W, D, floorMat, cx, open ? 0.006 : 0, cz, g, -Math.PI / 2);
+    const long = [plane(W, R.H, wallMat, cx, R.H / 2, R.minZ, g), plane(W, R.H, wallMat, cx, R.H / 2, R.maxZ, g, 0, Math.PI)];
+    if (open) for (const o of long) inMetres(o, W, 0, R.H);
+    if (open) { // стена с проёмом ворот
+      const [a, b] = open.gate, top = open.gateH, side = (z0, z1, y0, y1) => inMetres(plane(z1 - z0, y1 - y0, wallMat, R.minX, (y0 + y1) / 2, (z0 + z1) / 2, g, 0, Math.PI / 2), z1 - z0, y0, y1);
+      side(R.minZ, a, 0, R.H); side(b, R.maxZ, 0, R.H); side(a, b, top, R.H);
+    } else plane(D, R.H, wallMat, R.minX, R.H / 2, cz, g, 0, Math.PI / 2);
+    const end = plane(D, R.H, wallMat, R.maxX, R.H / 2, cz, g, 0, -Math.PI / 2);
+    if (open) inMetres(end, D, 0, R.H);
     plane(W, D, ceilMat, cx, R.H, cz, g, Math.PI / 2);
     for (let z = R.minZ + 2; z < R.maxZ - 1; z += 3.2) box(W - 3, 0.04, 0.14, ledMat, cx, R.H - 0.04, z, g);
     // большая вывеска на дальней стене
@@ -265,7 +314,7 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, m
 
   // Салон: светлый пол, красная полоса, три машины, стойка администратора
   {
-    const { g, R, cz, D } = room('salon', 'Toyota Salon', { floor: 0xc9c6c0, floorRough: 0.14, wall: 0xe4e2de });
+    const { g, R, cz, D } = room(ROOMS.salon, groups.salon, 'Toyota Salon', { floor: 0xc9c6c0, floorRough: 0.14, wall: 0xe4e2de });
     plane(D, 0.3, std(TOYOTA_RED, 0.5), R.maxX - 0.03, 2.55, cz, g, 0, -Math.PI / 2);
     car(g, 'camry', '#f2f2f0', 4.89, 1.84, R.minX + 8.6, -3.4, -1.15);
     car(g, 'bz4x', '#9fa3a8', 4.69, 1.86, R.minX + 8.6, -10.6, -1.95);
@@ -278,23 +327,23 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, m
 
   // Сервис: серый пол, разметка постов, два подъёмника (на одном машина), шкафы с инструментом и стопки шин
   {
-    const { g, R } = room('service', 'Toyota Service', { floor: 0x55585d, floorRough: 0.45, wall: 0x8e9298 });
+    const { g, R } = room(SERVICE, service, 'Toyota Service', { floor: 0x55585d, floorRough: 0.45, wall: 0x8e9298, open: SERVICE });
     const yellow = new THREE.MeshBasicMaterial({ color: 0xd9a92b });
     const post = std(TOYOTA_RED, 0.5, 0.3);
     const steel = std(0x2a2c30, 0.4, 0.7);
-    for (const z of [-4.4, -13.6]) {
-      const x = R.minX + 10;
+    // первый подъёмник — за вторыми воротами, с машиной; второй — в глубине, прямо напротив въезда: на него можно заехать
+    for (const [x, z, up] of [[R.minX + 8.5, -26.1, true], [R.minX + 15.2, -17.5, false]]) {
       for (const s of [-1, 1]) {
         box(6.4, 0.012, 0.12, yellow, x, 0.012, z + s * 2.3, g);
         box(0.12, 0.012, 4.72, yellow, x + s * 3.2, 0.012, z, g);
         box(0.28, 3.4, 0.28, post, x, 1.7, z + s * 1.45, g);
         solid(x, z + s * 1.45, 0.16, 0.16, 3.4);
       }
-      const armY = z === -4.4 ? 1.62 : 0.14;
+      const armY = up ? 1.62 : 0.1;
       for (const s of [-1, 1]) for (const e of [-1, 1]) box(1.5, 0.09, 0.14, steel, x + e * 0.75, armY, z + s * 0.75, g);
       for (const s of [-1, 1]) box(0.14, 0.09, 0.8, steel, x, armY, z + s * 1.05, g);
     }
-    car(g, 'camry', '#e9e9e7', 4.89, 1.84, R.minX + 10, -4.4, Math.PI / 2, { y: 1.66 });
+    car(g, 'camry', '#e9e9e7', 4.89, 1.84, R.minX + 8.5, -26.1, Math.PI / 2, { y: 1.66 });
     const cab = std(0xb5232c, 0.45, 0.35);
     for (let z = R.minZ + 2; z <= R.maxZ - 2; z += 1.5) {
       box(0.6, 1.1, 1.3, cab, R.maxX - 0.42, 0.55, z, g);
@@ -302,7 +351,7 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, m
     }
     solid(R.maxX - 0.42, (R.minZ + R.maxZ) / 2, 0.34, (R.maxZ - R.minZ) / 2 - 1.3, 1.15);
     const tyre = std(0x151517, 0.9);
-    for (const x of [R.minX + 15.5, R.minX + 16.6, R.minX + 17.7]) {
+    for (const x of [R.minX + 14.5, R.minX + 15.6, R.minX + 16.7]) {
       for (let k = 0; k < 4; k++) {
         const t = mesh(new THREE.TorusGeometry(0.3, 0.13, 10, 24), tyre, x, 0.14 + k * 0.25, R.minZ + 0.7, g);
         t.rotation.x = Math.PI / 2;
@@ -324,18 +373,27 @@ export function buildPortals(scene, { buildCar, skyEnv, pavingMat, asphaltMat, m
     // Показывать только то место, где стоит посетитель. Переулок из зала не виден: он за глухой стеной,
     // а перед фасадом его частей нет. Проёмы зала с улицы видны сквозь витраж.
     show(space) {
+      if (space !== 'street') service.visible = false;
       for (const [id, g] of Object.entries(groups)) g.visible = id === space || (id === 'hall' && space === 'street');
     },
     street: groups.street,
+    service,
+    gate: doors.find((d) => d.real),
     yard,
     setTime(k) {
       for (const f of evening) f(k);
     },
-    update(dt, time, cam, space) {
-      if (space === 'street') yard.update(cam);
+    // car — машина в поездке: ворота сервиса открываются и ей
+    update(dt, time, cam, space, car = null) {
+      if (space === 'street') {
+        yard.update(cam);
+        // внутрь видно из переулка, когда ворота приоткрыты, и изнутри
+        const g = doors.find((d) => d.real), inside = cam.x > SERVICE.minX - 0.6 && cam.x < SERVICE.maxX && cam.z > SERVICE.minZ && cam.z < SERVICE.maxZ;
+        service.visible = inside || (g.open > 0.01 && cam.x > ALLEY.x0 - 2 && cam.x < SERVICE.maxX && cam.z < 6);
+      }
       for (const d of doors) {
         if (d.space !== space) continue;
-        const target = Math.hypot(cam.x - d.x, cam.z - d.z) < d.reach ? 1 : 0;
+        const by = (p, r) => Math.hypot(p.x - d.x, p.z - d.z) < r, target = by(cam, d.reach) || (car && d.real && by(car, 15)) ? 1 : 0;
         const before = d.open;
         d.open += (target - d.open) * Math.min(1, dt * 2.4);
         if (Math.abs(target - d.open) < 0.002) d.open = target;

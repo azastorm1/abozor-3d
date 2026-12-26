@@ -508,6 +508,7 @@ export function buildShowroom(scene, renderer, { mobile, skyEnv }) {
     pavingMat,
     asphaltMat,
     doorPick,
+    leaves: doors.map((d) => d.g), // створки главной двери
     glassOut: mat.glassOut,
     deskPos: new THREE.Vector3(DESK.x, 1.5, DESK.z),
     update(dt, t, cam) {

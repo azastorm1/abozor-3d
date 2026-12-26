@@ -21,7 +21,7 @@ export function createLook({ renderer, scene, camera, canvas, mats = () => [], o
   let on = false, root = null, views = VIEWS, view = 'body', back = null;
   const cam = { t: new THREE.Vector3(), r: 5, a: 0, e: 0, inside: false, pos: new THREE.Vector3(), f: 34 };
   const goal = { t: new THREE.Vector3(), r: 5, a: 0, e: 0, pos: new THREE.Vector3(), f: 34 };
-  let still = 0, needs = true;
+  let still = 0, needs = true, drawn = -1; // drawn — номер последнего нашего кадра
 
   function setView(k, now) {
     const v = views[k];
@@ -30,7 +30,7 @@ export function createLook({ renderer, scene, camera, canvas, mats = () => [], o
     const p = new THREE.Vector3(...v.p), t = new THREE.Vector3(...v.t), d = p.clone().sub(t);
     const f = innerWidth < innerHeight && !v.inside ? Math.min(62, v.f * 1.75) : v.f; // узкий экран: шире угол
     if (v.inside) { const w = t.clone().sub(p); Object.assign(goal, { a: Math.atan2(w.z, w.x), e: Math.asin(w.y / w.length()), f }); goal.pos.copy(p); }
-    else { Object.assign(goal, { r: d.length(), a: Math.atan2(d.z, d.x), e: Math.asin(d.y / d.length()), f }); goal.t.copy(t); }
+    else { Object.assign(goal, { r: d.length() * (k === 'body' && innerWidth < innerHeight ? 1.45 : 1), a: Math.atan2(d.z, d.x), e: Math.asin(d.y / d.length()), f }); goal.t.copy(t); }
     if (now || !!v.inside !== cam.inside) { cam.t.copy(goal.t); cam.pos.copy(goal.pos); Object.assign(cam, { r: goal.r, a: goal.a, e: goal.e, f: goal.f }); }
     else { while (goal.a - cam.a > Math.PI) goal.a -= 2 * Math.PI; while (goal.a - cam.a < -Math.PI) goal.a += 2 * Math.PI; }
     cam.inside = !!v.inside;
@@ -156,6 +156,8 @@ export function createLook({ renderer, scene, camera, canvas, mats = () => [], o
       if (moving || needs) { still = 0; needs = false; } else still++;
       place();
       if (still <= frames) draw(); // дальше картинка готова, видеокарта отдыхает
+      else if (renderer.info.render.frame !== drawn) show(); // js/primer.js готовил на этом же холсте соседнюю модель и стёр картинку
+      drawn = renderer.info.render.frame;
     },
     // Для съёмки в файл (страница 4k.html): n кадров подряд, wait — дать видеокарте закончить
     async collect(n, wait) {

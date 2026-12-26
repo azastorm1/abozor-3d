@@ -3,6 +3,7 @@
 // затенение действует и на прямой свет, отражения берутся из карты окружения высокого разрешения.
 import * as THREE from 'three';
 import { settled } from './primer.js';
+import { joinCar, joinGeometry, thumb } from './join4k.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
@@ -17,6 +18,15 @@ let index = null;
 export function load4kIndex() {
   index ??= fetch(BASE + 'index.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
   return index;
+}
+
+// models/4k/mid.json пишет tools/4k/mid.mjs: те же машины и те же материалы, но граней втрое меньше, а картинки до 1024 px.
+// Все машины зала сразу помещаются в видеопамять, телефон тоже справляется. { cars: { id: { file, size } }, tex: { картинка: [файл, байт] } }
+let mid = null;
+export function loadMidIndex() {
+  mid ??= Promise.all([load4kIndex(), fetch(BASE + 'mid.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)])
+    .then(([full, m]) => (m ? { full, ...m, has: (id) => !!(full[id] && m.cars[id]) } : null));
+  return mid;
 }
 
 const COAT = new Set(['paint', 'gloss']);
@@ -53,8 +63,8 @@ const RELIEF = /* glsl */ `#include <normal_fragment_maps>
 
 // studio — сила полосы для металла (хром решётки, диски); у большинства деталей её нет
 function patchAO(m, studio, relief) {
-  if (studio) m.userData.studio = { value: studio };
-  if (relief) m.userData.relief = { value: null };
+  if (studio) m.userData.studio = { value: studio, base: studio };
+  if (relief) m.userData.relief = { value: null, toJSON: () => null }; // копия материала переписывает userData через JSON: картинке там не место
   m.onBeforeCompile = (s) => {
     s.fragmentShader = s.fragmentShader.replace('#include <aomap_fragment>', AO_DIRECT);
     if (relief) {
@@ -138,9 +148,17 @@ export function setPaint4k(car, c) {
   m.clearcoat = c.matte ? 0 : 1;
   m.clearcoatRoughness = 0.012;
   const studio = ({ r, g, b }) => 1.6 - 0.9 * Math.min(1, (0.2126 * r + 0.7152 * g + 0.0722 * b) / 0.08); // светлым и ярким цветам лишний свет не нужен
-  if (m.userData.studio) m.userData.studio.value = studio(m.color);
-  if (car.tone) { const low = new THREE.Color(c.lower || c.hex); car.tone.low.set(low.r, low.g, low.b, studio(low)); }
+  if (m.userData.studio) m.userData.studio.base = studio(m.color);
+  if (car.tone) { const low = new THREE.Color(c.lower || c.hex); car.tone.base = studio(low); car.tone.low.set(low.r, low.g, low.b, 0); }
+  setStrip4k(car);
   m.needsUpdate = true;
+}
+
+// Светлая полоса у пола — свет зала. На улице её почти нет, ночью нет совсем: k — сколько от неё осталось.
+export function setStrip4k(car, k = car.strip ?? 1) {
+  car.strip = k;
+  for (const m of car.mats) { const s = m.userData.studio; if (s) s.value = (s.base ?? 1.5) * k; }
+  if (car.tone) car.tone.low.w = (car.tone.base ?? 1) * k;
 }
 
 // Карта отражений и её сила для всех материалов машины
@@ -187,6 +205,8 @@ const now = async (fn) => { let r; for (const f of [fn].flat()) r = f(); return 
 const shared = new Map();
 const isShared = (name) => name.startsWith('tex/');
 const COLOR = new Set(['map', 'emissiveMap']);
+const SMALL = new Set(['map', 'roughnessMap']); // из этих картинок берётся цвет вершин для вида издали
+const TILES = /^tex\/(carpet|leather|suede|quilt|brushed|carbon|walnut|perf|plastic|pillow|tread)/; // мелкая плитка: нужен только средний цвет
 const DETAIL = new Set(['normalMap', 'roughnessMap', 'metalnessMap']);
 
 // Та же картинка в видеопамяти, но для другой развёртки. Обычный clone() заставил бы three.js загрузить её заново.
@@ -194,11 +214,12 @@ function onChannel(t, n) {
   const c = new THREE.Texture();
   c.source = t.source;
   Object.assign(c, { flipY: t.flipY, wrapS: t.wrapS, wrapT: t.wrapT, anisotropy: t.anisotropy, colorSpace: t.colorSpace, format: t.format, channel: n, version: t.version });
+  if (t.userData.thumb) c.userData.thumb = t.userData.thumb;
   return c;
 }
 
 // Картинка → текстура в видеопамяти. Распакованная копия сразу отпускается, поэтому показать её второй раз нельзя.
-async function upload(blob, { renderer, signal, step, color, one }) {
+async function upload(blob, { renderer, signal, step, color, one, small }) {
   const bitmap = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
   const t = new THREE.Texture(bitmap);
   t.flipY = false;
@@ -207,6 +228,7 @@ async function upload(blob, { renderer, signal, step, color, one }) {
   if (color) t.colorSpace = THREE.SRGBColorSpace;
   if (one) t.format = THREE.RedFormat; // затенение — один канал: видеопамяти вчетверо меньше
   t.needsUpdate = true;
+  if (small) t.userData.thumb = thumb(bitmap);
   try {
     await step(uploadParts(renderer, t).map((part) => () => { signal?.throwIfAborted(); part(); }));
   } catch (e) {
@@ -222,12 +244,129 @@ async function pool(list, n, fn) {
   await Promise.all(Array.from({ length: n }, next));
 }
 
-// Готовая к сцене машина: нос в +x, колёса на y = 0, длина L.
+// Из сцены файла собрать машину: свои материалы, поворот носом в +x, длина L, колёса на y = 0, двери, тень.
+// Возвращает, какой картинке куда: картинка → [[материал, поле, развёртка], …].
+// pool — материалы такой же машины, уже стоящей рядом: у одинаковых машин своя только краска
+function assemble(car, scene, entry, { L, tone, pool = null }) {
+  const { group } = car;
+  car.scene = scene;
+  group.add(scene);
+  if (tone) car.tone = { planes: tone, root: group, low: new THREE.Vector4(), at: tone.map(() => new THREE.Vector4()) };
+
+  // Материалы: числа — из файла модели, картинки — по списку в extras.maps
+  const mats = new Map(), use = new Map();
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const src = o.material;
+    if (!mats.has(src) && pool?.has(src)) { mats.set(src, pool.get(src)); car.mats.push(pool.get(src)); }
+    if (!mats.has(src)) {
+      const m = new THREE.MeshPhysicalMaterial();
+      if (src.isMeshPhysicalMaterial) m.copy(src);
+      else THREE.MeshStandardMaterial.prototype.copy.call(m, src), (m.defines = { STANDARD: '', PHYSICAL: '' });
+      const { k4: kind = src.name, maps = {} } = src.userData;
+      m.userData = { k4: kind, ...(maps.own && { own: true }) };
+      m.name = 'k4-' + kind;
+      // det — рельеф и блеск ложатся по отдельной развёртке: мелкая фактура кожи поверх картинки исходника
+      // own — а блеск — по развёртке исходника
+      const put = (name, key) => { if (!use.has(name)) use.set(name, []); use.get(name).push([m, key, DETAIL.has(key) && !(maps.own && key !== 'normalMap') ? maps.det : 0]); };
+      for (const k of ['map', 'normalMap', 'aoMap', 'emissiveMap', 'relief']) if (maps[k]) put(maps[k], k);
+      if (maps.orm) { put(maps.orm, 'roughnessMap'); if (m.metalness > 0) put(maps.orm, 'metalnessMap'); }
+      m.normalScale.setScalar(maps.ns ?? 1);
+      m.aoMapIntensity = maps.aos ?? 1;
+      if (GLASS.has(kind)) patchGlass(m);
+      else if (COAT.has(kind)) patchCoat(m, kind === 'paint' ? car.tone : null);
+      else patchAO(m, maps.studio, maps.relief);
+      if (kind === 'paint') car.paint = m;
+      else pool?.set(src, m);
+      mats.set(src, m);
+      car.mats.push(m);
+    }
+    o.material = mats.get(src);
+    o.userData.hi = !entry.doors || !car.shared; // в отражении пола вместо этой машины рисуется обычная (js/reflect.js)
+    if (GLASS.has(o.material.userData.k4)) o.renderOrder = o.material.userData.k4 === 'roofglassin' ? 1 : 2;
+  });
+
+  // Поворот носом в +x, длина L, колёса на полу. Габариты записаны при сборке: считать их по вершинам долго.
+  const b = new THREE.Box3(new THREE.Vector3(...entry.box.slice(0, 3)), new THREE.Vector3(...entry.box.slice(3)));
+  const s = (car.scale = L / b.getSize(new THREE.Vector3()).z), c = b.getCenter(new THREE.Vector3());
+  scene.scale.setScalar(s);
+  scene.rotation.y = Math.PI / 2;
+  // после поворота на 90°: x сцены = z исходника, z сцены = −x исходника
+  scene.position.set(-c.z * s, -b.min.y * s, c.x * s);
+
+  // Двери: детали с пометкой door поворачиваются вокруг петли (место петли записано при сборке, в координатах исходника)
+  if (entry.doors) {
+    const pivots = new Map(), list = [];
+    scene.updateMatrixWorld(true);
+    scene.traverse((o) => o.userData.door && list.push(o));
+    for (const o of list) {
+      const d = entry.doors[o.userData.door];
+      if (!pivots.has(o.userData.door)) {
+        const p = new THREE.Group();
+        p.position.set(d[0], d[1], d[2]);
+        scene.add(p);
+        p.updateMatrixWorld(true);
+        pivots.set(o.userData.door, { p, sign: d[3] });
+      }
+      pivots.get(o.userData.door).p.attach(o);
+    }
+    let at = 0;
+    car.setDoors = (angle) => {
+      if (angle === at) return;
+      at = angle;
+      for (const { p, sign } of pivots.values()) {
+        p.rotation.y = sign * angle;
+        p.updateMatrix(); // в зале матрицы машины сами не пересчитываются
+        p.matrixWorldNeedsUpdate = true;
+      }
+    };
+  }
+
+  // Тень под машиной: посчитана вместе с затенением
+  const shade = Object.keys(entry.tex).find((n) => n.endsWith('/ground'));
+  if (shade) {
+    const plane = new THREE.PlaneGeometry(entry.ground[0] * s, entry.ground[1] * s), uv = plane.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i)); // на картинке длина машины идёт сверху вниз (верх — багажник), ширина — слева направо
+    car.ground = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ name: 'k4-ground', color: 0x000000, transparent: true, opacity: 0.92, depthWrite: false, toneMapped: false }));
+    car.ground.name = 'shadow';
+    car.ground.rotation.x = -Math.PI / 2;
+    car.ground.position.y = 0.008;
+    car.ground.renderOrder = 1;
+    car.ground.userData.hi = true;
+    use.set(shade, [[car.ground.material, 'alphaMap']]);
+    group.add(car.ground);
+  }
+  return use;
+}
+
+// Картинку t — во все материалы из списка
+function attach(car, t, list) {
+  for (const [m, key, channel] of list) {
+    if (key === 'relief') {
+      m.userData.relief.value = t;
+      Object.assign(m.defines, { K4_RELIEF: '' }, m.userData.own && { K4_OWN: '' });
+      m.needsUpdate = true;
+      continue;
+    }
+    if (key === 'aoMap') t.channel = 1;
+    let own = t;
+    if (channel) {
+      own = m[key === 'metalnessMap' ? 'roughnessMap' : key] ?? null;
+      if (!own || own.source !== t.source) {
+        own = onChannel(t, channel);
+        if (car.shared) own = ((t.channels ??= {})[channel] ??= own);
+        else car.own.push(own);
+      }
+    }
+    m[key] = own;
+    m.needsUpdate = true;
+  }
+}
+
 // entry — запись из index.json. tone — границы двух цветов (tonePlanes в js/cars.js), если такая окраска есть. step(fn) — как выполнить очередной кусок работы: в зале — по куску за кадр, чтобы прогулка не дёргалась.
 export async function loadCar4k(entry, { L, tone, envMap, renderer, color, signal, onProgress, step = now }) {
   const group = new THREE.Group();
-  const car = { group, scene: null, paint: null, mats: [], own: [], scale: 1 };
-  if (tone) car.tone = { planes: tone, root: group, low: new THREE.Vector4(), at: tone.map(() => new THREE.Vector4()) };
+  const car = { group, scene: null, paint: null, mats: [], own: [], cuts: new Map(), scale: 1 };
   const stop = new AbortController(); // одна картинка не загрузилась — остальные не качаем
   signal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
   try {
@@ -239,89 +378,8 @@ export async function loadCar4k(entry, { L, tone, envMap, renderer, color, signa
     files.forEach((p) => p.catch(() => {})); // ошибку покажет тот, кто дождётся файла
     const glb = await (await download(BASE + entry.file, { signal, got })).arrayBuffer();
     signal.throwIfAborted();
-    const scene = (car.scene = (await loader.parseAsync(glb, BASE)).scene);
-    group.add(scene);
-
-    // Материалы: числа — из файла модели, картинки — по списку в extras.maps
-    const mats = new Map(), use = new Map(); // use: картинка → [[материал, поле], …]
-    scene.traverse((o) => {
-      if (!o.isMesh) return;
-      const src = o.material;
-      if (!mats.has(src)) {
-        const m = src.isMeshPhysicalMaterial ? src : new THREE.MeshPhysicalMaterial();
-        if (m !== src) THREE.MeshStandardMaterial.prototype.copy.call(m, src), (m.defines = { STANDARD: '', PHYSICAL: '' });
-        const { k4: kind = src.name, maps = {} } = src.userData;
-        m.userData = { k4: kind, ...(maps.own && { own: true }) };
-        m.name = 'k4-' + kind;
-        // det — рельеф и блеск ложатся по отдельной развёртке: мелкая фактура кожи поверх картинки исходника
-        // own — а блеск — по развёртке исходника
-        const put = (name, key) => { if (!use.has(name)) use.set(name, []); use.get(name).push([m, key, DETAIL.has(key) && !(maps.own && key !== 'normalMap') ? maps.det : 0]); };
-        for (const k of ['map', 'normalMap', 'aoMap', 'emissiveMap', 'relief']) if (maps[k]) put(maps[k], k);
-        if (maps.orm) { put(maps.orm, 'roughnessMap'); if (m.metalness > 0) put(maps.orm, 'metalnessMap'); }
-        m.normalScale.setScalar(maps.ns ?? 1);
-        m.aoMapIntensity = maps.aos ?? 1;
-        if (GLASS.has(kind)) patchGlass(m);
-        else if (COAT.has(kind)) patchCoat(m, kind === 'paint' ? car.tone : null);
-        else patchAO(m, maps.studio, maps.relief);
-        if (kind === 'paint') car.paint = m;
-        mats.set(src, m);
-        car.mats.push(m);
-      }
-      o.material = mats.get(src);
-      o.userData.hi = true; // в отражении пола вместо этой машины рисуется обычная (js/reflect.js)
-      if (GLASS.has(o.material.userData.k4)) o.renderOrder = o.material.userData.k4 === 'roofglassin' ? 1 : 2;
-    });
+    const use = assemble(car, (await loader.parseAsync(glb, BASE)).scene, entry, { L, tone });
     setEnv4k(car, envMap);
-
-    // Поворот носом в +x, длина L, колёса на полу. Габариты записаны при сборке: считать их по вершинам долго.
-    const b = new THREE.Box3(new THREE.Vector3(...entry.box.slice(0, 3)), new THREE.Vector3(...entry.box.slice(3)));
-    const s = (car.scale = L / b.getSize(new THREE.Vector3()).z), c = b.getCenter(new THREE.Vector3());
-    scene.scale.setScalar(s);
-    scene.rotation.y = Math.PI / 2;
-    // после поворота на 90°: x сцены = z исходника, z сцены = −x исходника
-    scene.position.set(-c.z * s, -b.min.y * s, c.x * s);
-
-    // Двери: детали с пометкой door поворачиваются вокруг петли (место петли записано при сборке, в координатах исходника)
-    if (entry.doors) {
-      const pivots = new Map(), list = [];
-      scene.updateMatrixWorld(true);
-      scene.traverse((o) => o.userData.door && list.push(o));
-      for (const o of list) {
-        const d = entry.doors[o.userData.door];
-        if (!pivots.has(o.userData.door)) {
-          const p = new THREE.Group();
-          p.position.set(d[0], d[1], d[2]);
-          scene.add(p);
-          p.updateMatrixWorld(true);
-          pivots.set(o.userData.door, { p, sign: d[3] });
-        }
-        pivots.get(o.userData.door).p.attach(o);
-      }
-      let at = 0;
-      car.setDoors = (angle) => {
-        if (angle === at) return;
-        at = angle;
-        for (const { p, sign } of pivots.values()) {
-          p.rotation.y = sign * angle;
-          p.updateMatrix(); // в зале матрицы машины сами не пересчитываются
-          p.matrixWorldNeedsUpdate = true;
-        }
-      };
-    }
-
-    // Тень под машиной: посчитана вместе с затенением
-    const shade = Object.keys(entry.tex).find((n) => n.endsWith('/ground'));
-    if (shade) {
-      const plane = new THREE.PlaneGeometry(entry.ground[0] * s, entry.ground[1] * s), uv = plane.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i)); // на картинке длина машины идёт сверху вниз (верх — багажник), ширина — слева направо
-      car.ground = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ name: 'k4-ground', color: 0x000000, transparent: true, opacity: 0.92, depthWrite: false, toneMapped: false }));
-      car.ground.rotation.x = -Math.PI / 2;
-      car.ground.position.y = 0.008;
-      car.ground.renderOrder = 1;
-      car.ground.userData.hi = true;
-      use.set(shade, [[car.ground.material, 'alphaMap']]);
-      group.add(car.ground);
-    }
     // Нажатия по машине ловит спрятанная под ней обычная модель: у неё в несколько раз меньше треугольников.
     group.raycast = () => false;
     if (color) setPaint4k(car, color);
@@ -335,19 +393,7 @@ export async function loadCar4k(entry, { L, tone, envMap, renderer, color, signa
         if (isShared(name)) shared.set(name, t);
         else car.own.push(t);
       }
-      for (const [m, key, channel] of list) {
-        if (key === 'relief') {
-          m.userData.relief.value = t;
-          Object.assign(m.defines, { K4_RELIEF: '' }, m.userData.own && { K4_OWN: '' });
-          m.needsUpdate = true;
-          continue;
-        }
-        if (key === 'aoMap') t.channel = 1;
-        let own = t;
-        if (channel) { own = m[key === 'metalnessMap' ? 'roughnessMap' : key] ?? null; if (!own || own.source !== t.source) car.own.push((own = onChannel(t, channel))); }
-        m[key] = own;
-        m.needsUpdate = true;
-      }
+      attach(car, t, list);
     });
     signal.throwIfAborted();
     return car;
@@ -358,12 +404,54 @@ export async function loadCar4k(entry, { L, tone, envMap, renderer, color, signa
   }
 }
 
+// ---------- Облегчённые машины «4K» ----------
+// Геометрия и картинки — одни на все одинаковые машины и остаются в памяти; свои у каждой только материалы (цвет, карта отражений).
+const midScenes = new Map(), midTex = new Map(), midMats = new Map(), midJoin = new Map();
+// share — место (зал или улица): машины одного места делят материалы. Машине для поездки и осмотра нужны свои: у неё включаются фары.
+// big — какие детали видны издали: из них собирается ещё и вид «издали» (js/join4k.js), переключает его car.fine(true | false).
+export async function loadMid4k(id, { L, tone, share = null, big = null, envMap, renderer, color, onProgress, step = now }) {
+  const list = await loadMidIndex(), { file, size } = list.cars[id], entry = list.full[id];
+  const names = Object.keys(entry.tex), total = names.reduce((s, n) => s + (list.tex[n]?.[1] ?? 0), size);
+  let loaded = 0;
+  const got = (n) => { loaded += n; onProgress?.(Math.min(1, loaded / total)); };
+  const keep = (map, key, make) => { // не загрузилось — в следующий раз попробуем снова
+    if (!map.has(key)) { const p = make(); map.set(key, p); p.catch(() => map.delete(key)); }
+    return map.get(key);
+  };
+  const source = keep(midScenes, id, async () => (await loader.parseAsync(await (await download(BASE + file, { got })).arrayBuffer(), BASE)).scene);
+  const blobs = new Map(names.filter((n) => !midTex.has(n) && list.tex[n]).map((n) => [n, download(`${BASE}mid/t/${list.tex[n][0]}`, { got })]));
+  blobs.forEach((p) => p.catch(() => {}));
+  const scene = (await source).clone(true);
+  const car = { group: new THREE.Group(), scene: null, paint: null, mats: [], own: [], cuts: null, scale: 1, shared: true };
+  const place = share && `${id} ${share}`;
+  if (place && !midMats.has(place)) midMats.set(place, new Map());
+  const use = await step(() => assemble(car, scene, entry, { L, tone, pool: place ? midMats.get(place) : null }));
+  car.group.updateMatrixWorld(true); // дальше матрицы деталей сами не пересчитываются
+  setEnv4k(car, envMap);
+  if (color) setPaint4k(car, color);
+  await pool([...use], 3, async ([name, uses]) => {
+    if (!list.tex[name]) return;
+    const t = await keep(midTex, name, async () => upload(await (blobs.get(name) ?? download(`${BASE}mid/t/${list.tex[name][0]}`, {})), { renderer, step, color: COLOR.has(uses[0][1]), one: uses[0][1] === 'aoMap', small: SMALL.has(uses[0][1]) && !/\/(ao|ground)$/.test(name) }));
+    if (t.userData.thumb) t.userData.thumb.tile = TILES.test(name);
+    attach(car, t, uses);
+  });
+  if (big) {
+    const geo = await keep(midJoin, id, () => joinGeometry(car.scene, big, step));
+    await step(() => { car.fine = joinCar(car, geo, big, place ? midMats.get(place) : new Map(), STRIP); });
+  }
+  return car;
+}
+
 // Освободить всё, что заняла машина: геометрию, материалы, картинки.
 export function disposeCar4k(car) {
   for (const t of car.own) t.dispose();
   for (const m of car.mats) m.dispose();
   car.ground?.material.dispose();
-  car.group.traverse((o) => o.geometry?.dispose());
+  if (car.shared) car.ground?.geometry.dispose();
+  else {
+    car.group.traverse((o) => o.geometry?.dispose());
+    for (const list of car.cuts.values()) for (const g of list ?? []) g?.dispose(); // наборы граней для поездки (js/drive-cabin.js)
+  }
   car.group.removeFromParent();
 }
 
@@ -419,19 +507,22 @@ export async function captureEnv(renderer, scene, pos, { size = 1024, lamp = 12,
     vis.forEach((o) => (o.visible = false));
     renderer.toneMapping = THREE.NoToneMapping;
     const reflect = floor?.onBeforeRender, was = boosted.map(([m]) => m.color.clone());
-    if (floor) { reflect.call(floor, renderer, scene, c); floor.onBeforeRender = () => {}; }
-    boosted.forEach(([m, k]) => m.color.multiplyScalar(k));
-    street.forEach(([o, , m]) => (o.material = m));
-    renderer.setRenderTarget(big);
-    renderer.render(scene, c);
-    renderer.setRenderTarget(rt, i);
-    renderer.render(copy, flat);
-    boosted.forEach(([m], n) => m.color.copy(was[n]));
-    street.forEach(([o, m]) => (o.material = m));
-    if (floor) floor.onBeforeRender = reflect;
-    renderer.setRenderTarget(target);
-    renderer.toneMapping = tm;
-    vis.forEach((o) => (o.visible = true));
+    try {
+      if (floor) { reflect.call(floor, renderer, scene, c); floor.onBeforeRender = () => {}; }
+      boosted.forEach(([m, k]) => m.color.multiplyScalar(k));
+      street.forEach(([o, , m]) => (o.material = m));
+      renderer.setRenderTarget(big);
+      renderer.render(scene, c);
+      renderer.setRenderTarget(rt, i);
+      renderer.render(copy, flat);
+    } finally { // что бы ни случилось, машины и лампы возвращаем
+      boosted.forEach(([m], n) => m.color.copy(was[n]));
+      street.forEach(([o, m]) => (o.material = m));
+      if (floor) floor.onBeforeRender = reflect;
+      renderer.setRenderTarget(target);
+      renderer.toneMapping = tm;
+      vis.forEach((o) => (o.visible = true));
+    }
   };
   // Для съёмки нужны свои варианты шейдеров. Просим видеодрайвер собрать их заранее, в фоне: иначе первая сторона останавливает кадр на 0,3 с.
   async function prepare() {

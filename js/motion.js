@@ -54,10 +54,10 @@ export function rigCar(group, spec) {
   return {
     get angle(){ return angle; },
     doors:doors.length, wheels:wheels.length, steering:!!steering,
-    drive(distance,angle){
+    drive(distance,angle,rear=distance){
       for(const {pivot,r,front} of wheels){
         pivot.rotation.y=front?angle:0;
-        pivot.rotation.z=(pivot.rotation.z-distance/r)%(2*Math.PI);
+        pivot.rotation.z=(pivot.rotation.z-(front?distance:rear)/r)%(2*Math.PI);
       }
       steering?.quaternion.setFromAxisAngle(axis,angle*12);
     },

@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { CARS, BASES, DECOR, TEASER, CONTACT, I18N, SOUND_CREDITS } from './data.js';
 import { buildShowroom, buildInteriorEnv, buildSkyEnv, HALL, ZONES } from './showroom.js';
 import { buildPortals } from './portals.js';
-import { ALLEY, DOORS, MAIN_DOOR, ROAD, ROOMS, WALK } from './layout.js';
+import { planExit } from './hall-exit.js';
+import { ALLEY, DOORS, MAIN_DOOR, ROAD, ROOMS, SERVICE, VIP, WALK } from './layout.js';
 import { createReflectionTwins } from './reflect.js';
-import { buildCar, setCarColor, setupTwoTone } from './cars.js';
+import { buildCar, setCarColor, setupTwoTone, tonePlanes } from './cars.js';
 import { WalkControls } from './controls.js';
 import { createTravel } from './travel.js';
 import { initMinimap } from './minimap.js';
@@ -17,9 +18,12 @@ import { createPrimer } from './primer.js';
 import { createLod } from './lod.js';
 import { createSunlight } from './sunlight.js';
 import { createWeather, WEATHER } from './weather.js';
-import { createHall4k, fit4k, STAGE } from './hall4k.js';
+import { createHall4k, crashed4k, fit4k, fitMid, STAGE } from './hall4k.js';
 import { createLook } from './look.js';
-import { captureEnv } from './car4k.js';
+import { captureEnv, disposeCar4k, loadMid4k, loadMidIndex, setEnv4k, setStrip4k } from './car4k.js';
+import { createLamps } from './lamps4k.js';
+import { load4kIndex } from './car4k.js';
+import { flare } from './flare.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -76,7 +80,9 @@ const carObjs = [];
 const hotspots = [];
 let showroom, controls, travel, minimap, tour, dayNight, sound, reflection, weather;
 let teaserRoot = null;
-let hall4k = null; // машины «4K» (js/hall4k.js); на телефонах и слабых видеокартах его нет
+let hall4k = null; // машины «4K» (js/hall4k.js)
+let fleet = false; // все машины зала — «4K» (js/lod.js)
+let fleetUntil = 0;
 // Где посетитель: зал автосалона, улица (вместе с переулком за восточным углом) или одно из помещений Toyota.
 let space = 'hall';
 let portals = null;
@@ -264,6 +270,7 @@ async function init() {
     renderer, scene, primer, reflection, mobile, lo: mobile || lowQuality, groundY: showroom.groundY,
     sky: () => skyEnvMap, level: () => governor.level,
     free: () => (state !== 'drive' || roaming >= 0) && state !== 'look' && !(hall4k?.loading >= 0), // подготовка модели в это время дала бы рывок
+    hd: { get on() { return fleet && !!hall4k && !hall4k.off; }, env: () => hall4k.env4k(), fresh: (car) => hall4k.fresh(car) },
     ready(c) { if (state === 'card' && carObjs[current]?.root === c.root) doorControl(c.root); },
   });
   for (const o of carObjs) lod.add(o, o.model || o.spec.id);
@@ -358,10 +365,13 @@ async function init() {
   if (new URLSearchParams(location.search).has('night')) setNight(true, true);
 
   const query = new URLSearchParams(location.search);
-  let blocked = query.has('no4k');
-  try { blocked ||= !!sessionStorage.getItem('abozor-no4k'); } catch {}
-  if (!mobile && !lowQuality && !blocked && fit4k(renderer)) {
-    hall4k = createHall4k({ weather, renderer, scene, camera, hall: showroom, reflection, primer, lod, dayNight, carObjs, teaser: teaserRoot, governor, changed: lookChip });
+  // Сильный компьютер: все машины зала в «4K», открытая — в полном качестве. Телефон и слабый компьютер: «4K» по одной, облегчённая.
+  let lost = query.has('no4k') || (mobile && crashed4k) ? 2 : 0; // 1 — видеопамяти уже не хватило на полные, 2 — и на облегчённые
+  try { lost = Math.max(lost, +sessionStorage.getItem('abozor-no4k') || 0); } catch {}
+  const strong = !mobile && !lost && fit4k(renderer);
+  fleet = strong;
+  if (!lowQuality && lost < 2 && (strong || fitMid(renderer))) {
+    hall4k = createHall4k({ light: !strong, mobile, weather, renderer, scene, camera, hall: showroom, reflection, primer, lod, dayNight, carObjs, teaser: teaserRoot, governor, changed: lookChip });
   }
 
   buildLabels();
@@ -477,6 +487,8 @@ function updateLabels() {
     h.here = (h.space || 'hall') === space;
     // метки видны сквозь стены: двери переулка показываем, когда до него дошли, а его общую метку — пока не дошли
     if (h.here && space === 'street' && h.door !== 'main') h.here = (h.door === 'alley') !== nearAlley;
+    if (h.here && space === 'street' && camera.position.x > SERVICE.minX) h.here = !!h.inside; // внутри сервиса — только выход из него
+    else if (h.inside) h.here = false;
     if (!h.here) return;
     const p = hotspotWorld(h);
     const dx = p.x - camera.position.x, dz = p.z - camera.position.z;
@@ -631,6 +643,7 @@ function setColorIndex(i, j) {
   o.colorIndex = j;
   setCarColor(o.root, o.spec.colors[j]);
   hall4k?.setColor(i);
+  lod.color(o.root);
   if (state === 'card' && current === i) renderCard();
   if (state === 'look' && current === i) { lookSwatches(); look?.redraw(); }
 }
@@ -677,6 +690,8 @@ function setSpace(to) {
 // Переулок, двор или задний проезд: всё, что за углами здания.
 // eye — чьими глазами смотрим: посетителя или камеры поездки по двору (roaming — номер машины, на которой едем).
 let eye = camera, roaming = -1;
+let cleared = new Set(); // машины, убранные с дороги на время выезда из зала
+const hideCar = (i) => hallHidden || cleared.has(i);
 const onStreet = () => space === 'street' || roaming >= 0;
 const inAlley = () => onStreet() && eye.position.z < 0 && (eye.position.x > ALLEY.x0 || eye.position.z < HALL.minZ || eye.position.x < HALL.minX);
 // Поездка по двору начинается и кончается: показываем улицу, а сама машина на это время уезжает из зала.
@@ -684,11 +699,13 @@ function roam(i) {
   const was = roaming;
   roaming = i;
   portals.show(i >= 0 ? 'street' : space);
-  if (i >= 0) return;
+  if (i >= 0) { for (const j of cleared) carObjs[j].root.visible = false; return; }
   eye = camera;
+  const back = [...cleared, was];
+  cleared.clear();
   cullHall();
   thinFromStreet();
-  if (was >= 0) carObjs[was].root.visible = !hallHidden;
+  for (const j of back) if (j >= 0) carObjs[j].root.visible = !hallHidden;
   reflection.invalidate();
 }
 function seeStreet(cam) {
@@ -718,7 +735,7 @@ function cullHall() {
   const hide = inAlley() && (state !== 'drive' || roaming >= 0);
   if (hide === hallHidden) return;
   hallHidden = hide;
-  for (const o of carObjs) o.root.visible = !hide;
+  carObjs.forEach((o, i) => { o.root.visible = !hideCar(i); });
   teaserRoot.visible = showroom.floor.visible = !hide;
 }
 
@@ -743,7 +760,7 @@ function thinFromStreet() {
   const deep = mobile && !hallHidden && z > (deepHidden ? ROAD.z0 : ROAD.z0 + 2);
   if (deep === deepHidden || hallHidden) return;
   deepHidden = deep;
-  for (const o of carObjs) if (o.root.position.z < -12) o.root.visible = !deep;
+  carObjs.forEach((o, i) => { if (o.root.position.z < -12) o.root.visible = !deep && !cleared.has(i); });
 }
 
 // Выйти через главную дверь или войти в неё по метке или нажатию: сначала к порогу, потом сквозь проём.
@@ -783,7 +800,7 @@ function warp(to, then, via) {
     // без двери: с главной улицы — к главному входу, из сервиса — к воротам зала, из остальных мест — к его двери;
     // вне зала — первая дверь этого места
     const front = !via && to === 'hall' && space === 'street' && !inAlley();
-    const exit = via ? doorById(via.pair) : to === 'hall' ? doorById(space === 'service' ? 'hall-gate' : 'hall-door') : DOORS.find((d) => d.space === to);
+    const exit = via ? doorById(via.pair) : to === 'hall' ? doorById('hall-door') : DOORS.find((d) => d.space === to);
     const a = front ? { x: MAIN_DOOR.inside[0], z: MAIN_DOOR.inside[1], yaw: 0 } : arrival(exit);
     camera.position.set(a.x, 1.65, a.z);
     controls.yaw = a.yaw;
@@ -800,12 +817,21 @@ function warp(to, then, via) {
   }, 260);
 }
 
+// Настоящий проём (ворота сервиса): подойти, дождаться, пока полотно поднимется, и войти — или выйти, если уже внутри
+function goInside(d) {
+  const z = (d.from + d.to) / 2, inside = camera.position.x > SERVICE.minX, yaw = inside ? Math.PI / 2 : -Math.PI / 2;
+  const a = d.at + (inside ? 3 : -3), b = d.at + (inside ? -3.6 : 5.5);
+  closeCard();
+  travel.travel(new THREE.Vector3(a, 1.65, z), yaw, 0, { done: () => setTimeout(() => { if (state === 'walk') controls.flyTo(new THREE.Vector3(b, 1.65, z), yaw, 0, 2.6); }, 900) });
+}
+
 // Пройти через дверь по метке, нажатию на неё или значку на схеме (в зале — сначала подлететь к ней).
 function goPortal(id) {
   if ((id === 'main' || id === 'alley') && (state === 'walk' || state === 'card')) return id === 'main' ? goMainDoor() : goAlley();
   const d = doorById(id);
   if (!d || (state !== 'walk' && state !== 'card')) return;
   if (d.space !== space) return warp(d.space, () => goPortal(id));
+  if (d.real) return goInside(d);
   const to = doorById(d.pair).space;
   if (space !== 'hall') return warp(to, null, d);
   const a = arrival(d);
@@ -822,7 +848,7 @@ function walkThrough() {
   if (warping || state !== 'walk' || controls.tween || !controls.moving) return;
   const { x, z } = camera.position;
   for (const d of DOORS) {
-    if (d.space !== space) continue;
+    if (d.space !== space || d.real) continue;
     const alongX = d.wall === 'x';
     const along = alongX ? z : x;
     const dist = ((alongX ? x : z) - d.at) * d.into; // сколько до стены
@@ -1153,9 +1179,39 @@ let drivePlace = 'yard';
 let driveJob = 0; // номер запуска: выход во время загрузки отменяет его
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Машина «4K» для поездки. На сильном компьютере берём ту самую, полную, что стоит в зале (догружаем под шторкой); на остальных — облегчённую.
+async function drive4k(i, job) {
+  if (!hall4k?.has(i)) return null;
+  const o = carObjs[i], id = o.model || o.spec.id;
+  let car = null;
+  if (!hall4k.light) {
+    const end = performance.now() + 20000;
+    while (job === driveJob && hall4k.has(i) && !hall4k.ready(i) && performance.now() < end) {
+      $('#drive-cover span').textContent = `${t('driveLoading')} ${Math.round(hall4k.progress * 100)}%`;
+      await wait(60);
+    }
+    hall4k.cancel();
+    if (job !== driveJob) return null;
+    car = hall4k.lend(i);
+  }
+  if (!car && (await loadMidIndex())?.has(id)) {
+    car = await loadMid4k(id, { L: o.spec.L, tone: o.spec.twoTone && tonePlanes(o.spec), envMap: skyEnvMap, renderer, color: o.spec.colors[o.colorIndex], step: primer.step, onProgress: (k) => { if (job === driveJob) $('#drive-cover span').textContent = `${t('driveLoading')} ${Math.round(k * 100)}%`; } });
+  }
+  return car;
+}
+
 // Отдельная копия машины для поездки, в выбранном цвете (геометрия модели общая с залом).
-async function buildDriveCar(i) {
+async function buildDriveCar(i, job) {
   const o = carObjs[i];
+  const car = await drive4k(i, job).catch((e) => { console.warn('4K-машина для тест-драйва не загрузилась:', e); return null; });
+  if (car) {
+    const root = new THREE.Group();
+    root.userData = { k4: car, spec: o.spec, paints: [], lowers: [], sun: drivePlace === 'yard' };
+    root.add(car.group);
+    car.group.traverse((n) => { n.matrixAutoUpdate = false; if (n.isMesh && n.name !== 'shadow') n.receiveShadow = drivePlace === 'yard'; });
+    setEnv4k(car, skyEnvMap, 1);
+    return root;
+  }
   const sky = drivePlace === 'yard' ? { envMap: skyEnvMap } : {}; // в общей сцене небо отражают только машины на улице
   const root = buildCar({ ...o.spec, colors: [o.spec.colors[o.colorIndex]] }, sky);
   const id = o.model || o.spec.id;
@@ -1172,12 +1228,28 @@ async function buildDriveCar(i) {
   return root;
 }
 
+// Откуда едем: машина трогается со своего места в зале, соседи, стоящие на пути к двери, на время поездки убраны.
+// Главная машина — с подиума: её ставим на пол перед ним.
+function hallStart(i) {
+  const o = carObjs[i], spec = o.spec, start = spec.podium ? { x: VIP.podium.x, z: VIP.podium.z + VIP.podium.r + spec.L / 2 + 0.8, yaw: -Math.PI / 2 } : { x: o.root.position.x, z: o.root.position.z, yaw: o.root.rotation.y };
+  const ids = [], rects = [];
+  carObjs.forEach((c, j) => { if (j !== i && c.collider) { ids.push(j); rects.push(c.collider); } });
+  const pod = VIP.podium, plan = planExit(start, spec, [...rects], [{ x: pod.x, z: pod.z, hx: pod.r - 0.3, hz: pod.r - 0.3 }, colliders.find((c) => !c.kind && c.hx === 2.55 && c.x === teaserRoot.position.x)].filter(Boolean));
+  if (!plan) return null;
+  cleared = new Set(plan.hide.map((k) => ids[k]));
+  return { ...start, path: plan.path };
+}
+// Что стоит в зале, пока едем: мебель, колонны, подиум и оставшиеся машины
+const inHall = () => {
+  const gone = new Set([...cleared, roaming].map((i) => carObjs[i]?.collider).filter(Boolean));
+  return colliders.filter((c) => !gone.has(c) && c.x > HALL.minX - 1 && c.x < HALL.maxX + 1 && c.z > HALL.minZ - 1 && c.z < HALL.maxZ + 0.2);
+};
+
 async function startDrive(i) {
   if (state !== 'card' || i < 0) return;
   state = 'drive';
   const job = ++driveJob;
   tour.stop();
-  hall4k?.cancel(); // недогруженную машину «4K» отложим: распаковка дала бы рывки в поездке
   closeModal();
   closeDrawer();
   controls.enabled = false;
@@ -1188,12 +1260,13 @@ async function startDrive(i) {
   coverText('driveLoading');
   cover.classList.add('on');
   try {
-    const [lib, root] = await Promise.all([import('./drive.js'), buildDriveCar(i), wait(240)]);
-    if (job !== driveJob) return;
-    drive ??= lib.createDrive({ renderer, ui: $('#drive-ui'), skyTex: showroom.skyTex, sound, t, weather, yard: { scene, cars: () => [...carObjs.map((o) => ({ root: o.root, spec: o.spec })), ...lod.cars.filter((c) => c.sky)], prepare: seeStreet } });
+    const [lib, root] = await Promise.all([import('./drive.js'), buildDriveCar(i, job), wait(240)]);
+    if (job !== driveJob) { freeDriveCar(root); return; }
+    drive ??= lib.createDrive({ renderer, ui: $('#drive-ui'), skyTex: showroom.skyTex, sound, t, weather, yard: { scene, cars: () => [...carObjs.map((o) => ({ root: o.root, spec: o.spec })), ...lod.cars.filter((c) => c.sky)], prepare: seeStreet, inHall, env: () => hall4k?.env ?? scene.environment, opens: [portals.gate.panel, ...showroom.leaves, showroom.doorPick] }, mobile, needSound: async () => { if (!audioOk) return false; await setSound(true); return sound.enabled; } });
     reflection.skip([...portals.yard.parts, drive.root]);
+    const from = drivePlace === 'yard' && !new URLSearchParams(location.search).has('alley') ? hallStart(i) : null;
     if (drivePlace === 'yard') roam(i);
-    await drive.show(root, carObjs[i].spec, { k: dayNight.k, env: skyEnvMap }, drivePlace, carObjs[i].model || carObjs[i].spec.id);
+    await drive.show(root, carObjs[i].spec, { k: dayNight.k, env: skyEnvMap }, drivePlace, carObjs[i].model || carObjs[i].spec.id, from);
     if (job !== driveJob) return;
     if (roaming >= 0) await lod.settle(eye.position, 4000); // машины у старта — сразу полные
     if (job !== driveJob) return;
@@ -1211,12 +1284,23 @@ async function startDrive(i) {
   if (job === driveJob) cover.classList.remove('on');
 }
 
+// Машину «4K» после поездки: полная возвращается на своё место в зале, облегчённая удаляется (геометрия и картинки общие и остаются)
+function freeDriveCar(root) {
+  const car = root?.userData.k4;
+  if (!car) return;
+  car.group.traverse((n) => { if (n.isMesh) n.receiveShadow = false; });
+  setStrip4k(car, 1);
+  car.group.removeFromParent();
+  if (car.shared) setTimeout(() => disposeCar4k(car), 6000);
+  else hall4k.giveBack();
+}
+
 // Мгновенный выход (без затемнения): обратно в зал, к той же карточке.
 function endDrive() {
   if (state !== 'drive') return;
   weatherMenu();
   driveJob++;
-  drive?.stop();
+  freeDriveCar(drive?.stop());
   if (roaming >= 0) roam(-1);
   document.body.classList.remove('driving');
   controls.enabled = true;
@@ -1255,13 +1339,47 @@ function coverText(key) {
 let look = null;
 let lookJob = 0;
 let lookBack = null; // что вернуть после выхода
+let lamps = null; // фары машины вплотную (js/lamps4k.js)
+// Фары обычной модели: у неё нет размеченных ламп, поэтому свечение ставим туда, куда смотрит ракурс «Фара».
+function plainLamps(root, [x, y, z]) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d'), q = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  q.addColorStop(0, 'rgba(255,255,255,1)'); q.addColorStop(0.18, 'rgba(235,243,255,.75)'); q.addColorStop(0.5, 'rgba(200,220,255,.16)'); q.addColorStop(1, 'rgba(200,220,255,0)');
+  g.fillStyle = q; g.fillRect(0, 0, 128, 128);
+  const map = new THREE.CanvasTexture(c), material = flare(new THREE.SpriteMaterial({ map, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false })), group = new THREE.Group();
+  for (const side of Math.abs(z) < 0.05 ? [0] : [-1, 1]) {
+    const s = new THREE.Sprite(material);
+    s.position.set(x + 0.12, y, side * Math.abs(z));
+    group.add(s);
+  }
+  group.visible = false;
+  root.add(group);
+  return {
+    get on() { return group.visible; },
+    set(on, k) { group.visible = !!on; for (const s of group.children) s.scale.setScalar(0.45 + 0.35 * k); },
+    dispose() { group.removeFromParent(); material.dispose(); map.dispose(); },
+  };
+}
+function setLamps(on) {
+  if (!lamps) return;
+  lamps.set(on, dayNight.k);
+  look?.redraw();
+  lampTip();
+}
+function lampTip() {
+  const text = `${t(lamps?.on ? 'lampsOff' : 'lampsOn')} (L)`, b = $('#look-ui [data-look="lights"]');
+  b.setAttribute('aria-pressed', String(!!lamps?.on));
+  b.setAttribute('aria-label', text);
+  b.title = text;
+}
 
 // Кнопка в карточке: пока машина «4K» грузится, на ней проценты.
 function lookChip() {
   const b = $('#card [data-act="look"]'), on = current >= 0 && !!hall4k?.has(current);
   const pct = `${Math.round((hall4k?.progress ?? 0) * 100)}%`, busy = on && hall4k.loading === current;
-  b.hidden = !on;
-  if (on) $('span', b).textContent = busy ? `4K · ${pct}` : t('look');
+  b.hidden = current < 0; // «4K» не потянет — покажем вплотную обычную модель
+  $('span', b).textContent = busy ? `4K · ${pct}` : t(on ? 'look' : 'lookPlain');
   if (state === 'look' && !lookBack) $('#drive-cover span').textContent = busy ? `${t('lookLoading')} ${pct}` : t('lookLoading');
 }
 
@@ -1273,7 +1391,7 @@ function lookSwatches() {
 }
 
 async function startLook(i) {
-  if (state !== 'card' || !hall4k?.has(i)) return;
+  if (state !== 'card' || !carObjs[i]) return;
   state = 'look';
   const job = ++lookJob;
   tour.stop();
@@ -1287,14 +1405,17 @@ async function startLook(i) {
   $('#drive-cover').classList.add('on');
   governor.hold = true; // кадры здесь идут не подряд: картинка готова — видеокарта отдыхает
   await wait(240);
-  while (job === lookJob && hall4k.has(i) && !hall4k.ready(i)) await wait(60);
+  const o = carObjs[i], root = o.root, s = o.spec, asked = !!hall4k?.has(i);
+  while (job === lookJob && hall4k?.has(i) && !hall4k.ready(i)) await wait(60);
+  const fine = !!hall4k?.ready(i), entry = (await load4kIndex())[o.model || s.id];
+  while (job === lookJob && !fine && !root.userData.paints) await wait(60); // обычная модель ещё едет по сети
   if (job !== lookJob) return;
-  if (!hall4k.ready(i)) {
+  if (!entry) {
     endLook();
     toast(t('lookFail'));
     return;
   }
-  const o = carObjs[i], root = o.root, s = o.spec;
+  if (asked && !fine) toast(t('lookFail'));
   lookBack = {
     pos: camera.position.clone(), parent: root.parent, at: root.position.clone(), ry: root.rotation.y,
     vis: [...carObjs.map((c) => c.root), teaserRoot].map((r) => [r, r.visible]),
@@ -1303,12 +1424,13 @@ async function startLook(i) {
   scene.add(root);
   root.position.set(STAGE.x, 0, STAGE.z);
   root.rotation.y = STAGE.ry;
-  hall4k.ground(0);
+  hall4k?.ground(0);
   scene.updateMatrixWorld(true);
   reflection.invalidate();
-  const views = hall4k.entry(i).views;
+  const views = { ...entry.views };
+  if (!fine) { delete views.dash; delete views.seats; } // салон обычной модели вблизи не годится
   look ??= createLook({
-    renderer, scene, camera, canvas, mats: () => hall4k.car?.mats ?? [],
+    renderer, scene, camera, canvas, mats: () => hall4k?.car?.mats ?? [], frames: mobile ? 20 : 48,
     onView: (k) => $$('#look-ui .look-views button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === k))),
   });
   $('#look-ui .look-car').textContent = `${s.brand} ${s.model}`;
@@ -1316,7 +1438,9 @@ async function startLook(i) {
   lookSwatches();
   $('#look-ui').hidden = false;
   document.body.classList.add('looking');
-  hall4k.mirror(true);
+  hall4k?.mirror(true);
+  lamps = fine ? createLamps(hall4k.car, s) : plainLamps(root, entry.views.head.t);
+  setLamps(dayNight.night);
   look.start(root, views);
   look.frame(0); // первый кадр долгий (собираются шейдеры отражения) — рисуем его под шторкой
   await wait(60);
@@ -1327,14 +1451,16 @@ function endLook() {
   if (state !== 'look') return;
   lookJob++;
   if (look?.active) look.stop();
+  lamps?.dispose();
+  lamps = null;
   if (lookBack) {
     const o = carObjs[current], { pos, parent, at, ry, vis } = lookBack;
     parent.add(o.root);
     o.root.position.copy(at);
     o.root.rotation.y = ry;
     for (const [r, v] of vis) r.visible = v;
-    hall4k.ground(showroom.groundY(at.x, at.z));
-    hall4k.mirror(false);
+    hall4k?.ground(showroom.groundY(at.x, at.z));
+    hall4k?.mirror(false);
     camera.position.copy(pos);
     lookBack = null;
     scene.updateMatrixWorld(true);
@@ -1521,6 +1647,7 @@ function buildUI() {
     if (b.dataset.view) look?.setView(b.dataset.view);
     else if (b.dataset.j) setColorIndex(current, +b.dataset.j);
     else if (b.dataset.look === 'time') setNight(!dayNight.night);
+    else if (b.dataset.look === 'lights') setLamps(!lamps?.on);
     else if (b.dataset.look === 'exit') stopLook();
     b.blur();
   });
@@ -1533,6 +1660,8 @@ function buildUI() {
     else if (action === 'camera') drive?.cycleView();
     else if (action === 'reset') drive?.reset();
     else if (action === 'strobe') drive?.setStrobes(!drive.strobe);
+    else if (action === 'lights') drive?.setBeams(!drive.lit);
+    else if (action === 'kit') drive?.kit.toggle();
     else if (action === 'place') switchDrive();
     else if (action === 'time') setNight(!dayNight.night);
     else if (action === 'weather') weatherMenu(b);
@@ -1570,6 +1699,7 @@ function buildUI() {
       if (e.code === 'Escape') stopLook();
       else if (e.code === 'KeyF') toggleFullscreen();
       else if (e.code === 'KeyN') setNight(!dayNight.night);
+      else if (e.code === 'KeyL') setLamps(!lamps?.on);
       else if (n && look?.active) look.setView(Object.keys(look.views)[+n[2] - 1]);
       return;
     }
@@ -1604,6 +1734,7 @@ function setLang(l) {
 }
 
 function applyLang() {
+  drive?.kit.lang();
   document.documentElement.lang = lang;
   $('#car-search').placeholder = bi('Марка или модель…', 'Marka yoki model…');
   $('#car-search').setAttribute('aria-label', $('#car-search').placeholder);
@@ -1615,6 +1746,7 @@ function applyLang() {
   tip('#tool-map', `${t('map')} (M)`);
   tip('#tool-tour', `${t('tour')} (T)`);
   timeTip();
+  lampTip();
   weatherTip();
   syncSound();
   for (const [id, key] of [['camera', 'driveCam'], ['reset', 'driveReset'], ['place', 'drivePlace']]) {
@@ -1624,6 +1756,7 @@ function applyLang() {
   }
   minimap?.labels();
   $('#hint').textContent = touch ? t('hintTouch') : t('hintDesktop');
+  if (touch) $('.look-hint').textContent = t('lookHintTouch');
   for (const h of hotspots) {
     $('.hs-name', h.el).textContent = h.type === 'teaser' ? t('teaser') : h.i18n ? `${h.arrow === false ? '' : '← '}${t(h.i18n)}` : h.name;
     $('.hs-hint', h.el).textContent = touch ? t('tap') : t('press');
@@ -1713,7 +1846,7 @@ const governor = (() => {
 let settled = 0;
 function want4k(dt) {
   if (state === 'look') return current;
-  if (state !== 'card' || controls.tween || tour.active) { settled = 0; return -1; }
+  if (state !== 'card' || controls.tween || tour.active || (mobile && hall4k?.light)) { settled = 0; return -1; } // телефон качает «4K» только по кнопке
   return (settled += dt) > 0.5 ? current : -1;
 }
 
@@ -1722,7 +1855,9 @@ let lastFrameAt = performance.now();
 function loop() {
   if (document.hidden) { clock.getDelta(); lastFrameAt = performance.now(); return; }
   const nowMs = performance.now();
-  governor.frame(nowMs - lastFrameAt);
+  // На заставке и пока зал впервые заполняется машинами «4K» (не дольше 25 с), длинные кадры — это загрузка, а не слабая видеокарта
+  if (fleet && (state === 'intro' || state === 'entering' || (nowMs < fleetUntil && lod?.pending))) fleetUntil = Math.max(fleetUntil, nowMs + (state === 'intro' ? 25000 : 0));
+  else governor.frame(nowMs - lastFrameAt);
   lastFrameAt = nowMs;
   const dt = Math.min(clock.getDelta(), 0.08);
   const time = clock.elapsedTime;
@@ -1735,7 +1870,7 @@ function loop() {
     primer.work();
     lod.update(camera.position, carObjs[current]?.root);
     hall4k?.update(current);
-    if (dayNight.moving) look?.redraw();
+    if (dayNight.moving) { lamps?.set(lamps.on, dayNight.k); look?.redraw(); }
     if (look?.active) look.frame(dt);
     return;
   }
@@ -1749,18 +1884,22 @@ function loop() {
   crossMainDoor();
   cullHall();
   thinFromStreet();
-  portals.update(dt, time, eye.position, onStreet() ? 'street' : space);
+  portals.update(dt, time, eye.position, onStreet() ? 'street' : space, roaming >= 0 ? drive?.car : null);
   if (state === 'drive') {
     dayNight.update(dt);
     sound.update(dt, { z: 10, speed: 0, walking: false });
+    if (!drive?.ready) hall4k?.update(hall4k.light ? -1 : current); // под шторкой догружаем полную «4K»
+    else hall4k?.update(-1);
+    if (!drive?.ready) primer.work(24, 30); // экран закрыт шторкой
     if (roaming >= 0) { primer.work(); lod.update(eye.position, null, mobile ? 1.5 : 2.6); } // едем быстро — полные модели готовим издалека
+    if (drive?.ready && roaming >= 0) { const c = drive.car; showroom.update(dt, time, { x: c.x * 0.6, z: 0.5 + (c.z - 0.5) * 0.6 }); } // главная дверь открывается машине заранее
     if (drive?.ready) drive.frame(dt, { k: dayNight.k, env: skyEnvMap });
     return;
   }
   dayNight.update(dt);
   sound.update(dt, { z: space === 'street' ? 10 : camera.position.z, speed: Math.hypot(controls.vel.x, controls.vel.z), walking: state === 'walk' && controls.enabled && controls.moving });
   tour.update(dt);
-  primer.work();
+  if (state === 'intro' || state === 'entering') primer.work(11, 12); else primer.work(); // на заставке кадр короткий: готовим машины быстрее
   lod.update(eye.position, state === 'card' ? carObjs[current]?.root : null);
   hall4k?.update(want4k(dt));
   showroom.update(dt, time, camera.position);

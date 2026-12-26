@@ -14,10 +14,10 @@ export function createPrimer({ renderer, scene, camera }) {
 
   // fn — одна функция или список; обещание выполнится с результатом последней
   const step = (fn) => new Promise((ok, no) => steps.push({ list: [fn].flat(), ok, no }));
-  // Каждый кадр: сколько успеем за BUDGET мс, но не больше четырёх кусков
-  function work() {
+  // Каждый кадр: сколько успеем за budget мс, но не больше n кусков (на заставке и под шторкой можно щедрее)
+  function work(budget = BUDGET, most = 5) {
     const t = performance.now();
-    for (let n = 0; steps.length && n < 4 && performance.now() - t < BUDGET; n++) {
+    for (let n = 0; steps.length && n < most && performance.now() - t < budget; n++) {
       const s = steps[0];
       try {
         const r = s.list.shift()?.();
@@ -42,7 +42,7 @@ export function createPrimer({ renderer, scene, camera }) {
     scene.traverse((o) => o.isLight && o.layers.enable(PRIME));
     const meshes = [], y = group.position.y;
     group.traverse((o) => o.isMesh && meshes.push(o));
-    meshes.forEach((o) => { o.layers.set(PRIME + 1); o.userData.cull = o.frustumCulled; o.frustumCulled = false; });
+    meshes.forEach((o) => { o.visible = true; o.layers.set(PRIME + 1); o.userData.cull = o.frustumCulled; o.frustumCulled = false; });
     const auto = group.matrixAutoUpdate;
     group.position.y = -50; // пока не готова — под полом
     group.updateMatrix();

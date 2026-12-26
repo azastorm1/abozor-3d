@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as T from './textures.js';
-import { ALLEY, BUMPS, DOORS, HALL, ROAD, STONE, STONES, TOYOTA, YARD } from './layout.js';
+import { ALLEY, BUMPS, DOORS, HALL, ROAD, STONE, STONES, TOYOTA, YARD, SERVICE } from './layout.js';
 import { groundMaterial } from './ground.js';
 import { asphaltMarks } from './facade.js';
 import { boxGeo, crownGeo, groundGeo } from './outdoor.js';
@@ -213,7 +213,12 @@ export function buildYard({ group, car, box, plane, solid, textSign, buildCar, s
   {
     const [za, zc] = TOYOTA.service, len = zc - za, cz = (za + zc) / 2, W = ex - gx, hi = 9;
     const wall = dim(std(0x5a5f6b, 0.8), 0.42, 0.44, 0.62), dark = dim(std(0x23262f, 0.6, 0.2), 0.6, 0.6, 0.9);
-    add([boxGeo(W, 5.9, len, gx + W / 2, 2.95, cz)], wall);
+    // стены с настоящим проёмом ворот: внутри — помещение сервиса (portals.js)
+    const [ga, gb] = SERVICE.gate, gh = SERVICE.gateH, tk = 0.3;
+    add([
+      boxGeo(tk, 5.9, ga - za, gx + tk / 2, 2.95, (za + ga) / 2), boxGeo(tk, 5.9, zc - gb, gx + tk / 2, 2.95, (gb + zc) / 2), boxGeo(tk, 5.9 - gh, gb - ga, gx + tk / 2, (5.9 + gh) / 2, (ga + gb) / 2),
+      boxGeo(W, 5.9, tk, gx + W / 2, 2.95, za + tk / 2), boxGeo(W, 5.9, tk, gx + W / 2, 2.95, zc - tk / 2), boxGeo(W - 22.5, 5.9, len, ex - (W - 22.5) / 2, 2.95, cz),
+    ], wall);
     add([boxGeo(W, hi - 5.9, len, gx + W / 2, (hi + 5.9) / 2, cz), ribs(gx, -1, za, zc, 5.95, hi - 0.05, 0.16, 0.09)], dark);
     add([boxGeo(0.16, 5.9, 0.35, gx - 0.06, 2.95, zc - 0.2), boxGeo(0.16, 5.9, 0.3, gx - 0.06, 2.95, -21.9), boxGeo(0.16, 5.9, 0.35, gx - 0.06, 2.95, za + 0.18), boxGeo(0.2, 0.18, len, gx - 0.08, 5.86, cz)], dark);
     // второй пролёт: такие же ворота, закрыты
@@ -229,7 +234,7 @@ export function buildYard({ group, car, box, plane, solid, textSign, buildCar, s
     const hazard = dim(std(0xe0a526, 0.6), 0.5);
     add([-20.15, -14.85].map((z) => boxGeo(0.2, 1.0, 0.2, gx - 0.45, 0.5, z)), hazard);
     for (const z of [-20.15, -14.85]) solid(gx - 0.45, z, 0.12, 0.12, 1);
-    wash(8, 7, gx - 0.12, 3.4, -18, 0, -Math.PI / 2, 0x4a4fc0, 0.34);
+    wash(8, 2.2, gx - 0.12, 5.0, -18, 0, -Math.PI / 2, 0x4a4fc0, 0.4); // выше проёма ворот
     wash(3, 5, gx - 0.13, 6.8, -17.6, 0, -Math.PI / 2, 0xff3020, 0.3);
     wash(12, 8, gx - 3.4, 0.03, -18, -Math.PI / 2, 0, 0x7d84ff, 0.3);
   }

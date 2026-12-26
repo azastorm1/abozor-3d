@@ -319,6 +319,7 @@ body.driving canvas:active { cursor: grabbing; }
 .drive-map .dm-road { fill: none; stroke: #c9cbd0; stroke-width: calc(9px * var(--u, 1)); stroke-linejoin: round; }
 .drive-map .dm-car { fill: var(--red); stroke: #fff; stroke-width: calc(3px * var(--u, 1)); }
 .drive-map .dm-house { fill: rgba(255, 255, 255, 0.16); }
+.drive-map .dm-exit { fill: none; stroke: #6fd08c; stroke-width: calc(4px * var(--u, 1)); stroke-linecap: round; }
 .drive-map .dm-test { fill: none; stroke: #e2b53a; stroke-width: calc(9px * var(--u, 1)); }
 .drive-ui[data-place="yard"] .to-yard, .drive-ui:not([data-place="yard"]) .to-ring { display: none; }
 .drive-lap { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -355,6 +356,7 @@ body.touch .drive-pads { display: flex; }
 .look-bottom { position: absolute; left: 14px; right: 14px; bottom: max(18px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .look-views { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .look-views .pill[aria-pressed="true"] { background: var(--red); border-color: var(--red); color: #fff; }
+.pill.lamp[aria-pressed="true"] { background: #fff; border-color: #fff; color: #14161a; box-shadow: 0 0 18px rgba(235, 240, 255, 0.65); }
 .look-hint { font-size: 12.5px; color: #e6e7ea; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); }
 body.looking .topbar, body.looking .tools, body.looking .card, body.looking .minimap, body.looking #labels, body.looking .hint,
 body.looking .joystick, body.looking .models-status, body.looking .tour-cap, body.looking .back-hall, body.looking .drawer { display: none !important; }
@@ -383,11 +385,78 @@ body.driving .toast { top: 70px; }
   .pad.gas { height: 92px; }
   .pad.brake { height: 70px; }
   .pad-group { gap: 9px; }
-  body.touch .drive-speed { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 108px); }
-  body.touch .drive-hint { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 164px); }
+  body.touch .drive-speed { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 138px); }
+  body.touch .drive-hint { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 194px); }
 }
 @media (max-height: 520px) {
   .drive-map { display: none; }
+}
+
+/* Пульт поездки: сирены и места мигалок */
+.pad-stack { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.pad.hand { width: 58px; height: 46px; border-radius: 16px; font-size: 11px; }
+.pad.hand.on { background: #e2b53a; color: #111; }
+.drive-buttons [data-drive="kit"].on { border-color: #ff8f3c; box-shadow: 0 0 16px rgba(255, 130, 40, 0.55); }
+.kit { position: absolute; right: max(14px, env(safe-area-inset-right)); top: calc(max(14px, env(safe-area-inset-top)) + 50px); width: 300px; max-height: calc(100dvh - 180px); overflow-y: auto; overscroll-behavior: contain; padding: 10px; border-radius: 18px; background: rgba(20, 21, 24, 0.93); border: 1px solid var(--line); box-shadow: 0 16px 44px rgba(0, 0, 0, 0.45); pointer-events: auto; }
+.kit[hidden] { display: none; }
+.drive-ui .kit button { touch-action: manipulation; }
+.drive-ui .kit [data-hold] { touch-action: none; }
+.kit button { font: inherit; color: inherit; cursor: pointer; }
+.kit button:disabled { opacity: 0.4; cursor: default; }
+.kit-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.kit-tabs button, .kit-units button { flex: 1; min-height: 36px; border-radius: 11px; border: 1px solid transparent; background: rgba(255, 255, 255, 0.07); font-size: 13px; font-weight: 700; }
+.kit-tabs button[aria-selected="true"] { background: #fff; color: #14161a; }
+.kit-tabs .kit-close { flex: 0 0 36px; font-size: 20px; line-height: 1; }
+.kit[data-tab="siren"] [data-page="strobe"], .kit[data-tab="strobe"] [data-page="siren"], .kit[data-unit="hazard"] .sm, .kit[data-unit="smerch"] .hz { display: none; }
+.kit-units { display: flex; gap: 6px; margin-bottom: 10px; }
+.kit-units button { font-size: 12px; min-height: 34px; }
+.kit-units button[aria-pressed="true"] { border-color: var(--red); background: rgba(198, 40, 57, 0.25); }
+.hz-face { position: relative; height: 216px; border-radius: 12px; background: linear-gradient(160deg, #2b2d30, #131416 60%, #0b0c0d); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px #000; color: #e9eaec; }
+.hz-face b { position: absolute; right: 14px; top: 8px; font-size: 16px; letter-spacing: 0.06em; }
+.hz-face small { position: absolute; left: 32px; top: 13px; font-size: 9px; letter-spacing: 0.14em; opacity: 0.75; }
+.hz-led { position: absolute; left: 14px; top: 13px; width: 9px; height: 9px; border-radius: 50%; background: #ff3b2e; box-shadow: 0 0 8px #ff3b2e; }
+.hz-dial { position: absolute; left: 0; right: 0; top: 34px; height: 122px; }
+.hz-knob { position: absolute; left: 50%; bottom: 0; width: 62px; height: 62px; margin-left: -31px; border-radius: 50%; background: radial-gradient(circle at 38% 30%, #55585d, #1d1f22 62%, #0c0d0e); box-shadow: 0 5px 12px rgba(0, 0, 0, 0.7), inset 0 0 0 2px #08090a; transform: rotate(var(--turn, -62deg)); transition: transform 0.16s; }
+.hz-knob::after { content: ''; position: absolute; left: 50%; top: 4px; width: 4px; height: 24px; margin-left: -2px; border-radius: 2px; background: #fff; }
+.hz-mode { position: absolute; left: 50%; bottom: 31px; width: 74px; height: 36px; margin: 0 0 -18px -37px; border: 0; background: none; transform: rotate(var(--a)) translateY(-66px) rotate(calc(-1 * var(--a))); font-size: 11px !important; font-weight: 800; letter-spacing: 0.04em; }
+.hz-mode span { display: inline-block; padding: 5px 7px; border-radius: 7px; }
+.hz-mode[aria-pressed="true"] span { background: #fff; color: #111; }
+.hz-keys { position: absolute; left: 14px; right: 14px; bottom: 12px; display: flex; gap: 12px; }
+.hz-keys button { flex: 1; height: 38px; border: 0; border-radius: 7px; background: linear-gradient(#ffffff, #cfd1d4); color: #16181b; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; box-shadow: 0 3px 0 #7c7f84; }
+.hz-keys button.on { transform: translateY(3px); box-shadow: none; background: #ffd9a8; }
+.sm-mic { position: relative; margin: 0 auto; width: 214px; padding: 14px 16px 12px 30px; border-radius: 34px 34px 46px 46px; background: linear-gradient(150deg, #2c62c8, #123a8c 55%, #0a2359); box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.35), inset 0 -8px 18px rgba(0, 0, 0, 0.45); }
+.sm-face { padding: 10px 10px 8px; border-radius: 24px 24px 34px 34px; background: linear-gradient(#1a1c20, #0c0d0f); text-align: center; }
+.sm-face small { font-size: 9px; letter-spacing: 0.24em; color: #9fb9ff; }
+.sm-grill { display: block; height: 16px; margin: 0 22px 10px; background: repeating-linear-gradient(90deg, #000 0 3px, #3a3d43 3px 6px); border-radius: 4px; }
+.sm-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; justify-items: center; margin-bottom: 8px; }
+.sm-keys button { width: 60px; height: 60px; border-radius: 50%; border: 2px solid #3f73ff; background: radial-gradient(circle at 40% 32%, #34373d, #101114); font-size: 10px; font-weight: 800; color: #bcd0ff; box-shadow: 0 0 9px rgba(60, 120, 255, 0.55), inset 0 0 8px rgba(60, 120, 255, 0.25); }
+.sm-keys button[aria-pressed="true"], .sm-keys button.on { background: radial-gradient(circle, #dfe9ff, #4f85ff); color: #06184a; box-shadow: 0 0 20px rgba(80, 140, 255, 0.95); }
+.sm-side { position: absolute; left: -7px; top: 46px; width: 32px; height: 104px; border: 0; border-radius: 10px; background: linear-gradient(90deg, #15171a, #3a3e45); box-shadow: 0 0 0 2px #0a1d4a; font-size: 10px; font-weight: 800; }
+.sm-side span { display: inline-block; transform: rotate(-90deg); white-space: nowrap; }
+.sm-side.on { background: #e2b53a; color: #111; }
+.kit-vol { display: flex; align-items: center; gap: 10px; margin: 12px 2px 0; font-size: 12px; font-weight: 600; }
+.kit-vol input { flex: 1; min-width: 0; height: 28px; accent-color: var(--red); pointer-events: auto; }
+.kit-note { margin: 8px 2px 0; font-size: 11px; line-height: 1.4; color: var(--mute); }
+.kit-power, .kit-zones button { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255, 255, 255, 0.05); font-size: 13px; font-weight: 600; text-align: left; }
+.kit-power { margin-bottom: 8px; font-weight: 800; }
+.kit-power i, .kit-zones i { flex: none; width: 12px; height: 12px; border-radius: 50%; background: #3a3f4a; }
+.kit-power[aria-pressed="true"], .kit-zones button[aria-pressed="true"] { border-color: #4f7bff; background: rgba(40, 85, 255, 0.24); }
+.kit-power[aria-pressed="true"] i, .kit-zones button[aria-pressed="true"] i { background: #4f8bff; box-shadow: 0 0 10px #4f8bff; }
+.kit-zones { display: grid; gap: 5px; }
+.kit-steps { display: grid; gap: 6px; margin-top: 10px; }
+.kit-steps div { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; }
+.kit-steps span { flex: 1; }
+.kit-steps button { width: 56px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.08); font-size: 15px; font-weight: 800; }
+@media (max-width: 720px), (max-height: 520px) {
+  .kit { top: calc(max(14px, env(safe-area-inset-top)) + 44px); width: min(286px, calc(100vw - 28px)); max-height: calc(100dvh - 72px); }
+  .kit-zones button { min-height: 36px; }
+}
+@media (max-width: 720px) and (orientation: portrait) {
+  .drive-buttons { flex-wrap: wrap; justify-content: flex-end; }
+  .drive-top { align-items: flex-start; }
+  .kit { top: calc(max(14px, env(safe-area-inset-top)) + 84px); }
+  body.touch .kit { max-height: calc(100dvh - 330px); min-height: 200px; }
+  .pad.hand { width: 56px; height: 42px; }
 }
 
 /* Затемнение перед мгновенным переходом камеры */
